@@ -15,6 +15,11 @@ MainActor.assumeIsolated {
     if let i = CommandLine.arguments.firstIndex(of: "--snapshot-ports"), i + 1 < CommandLine.arguments.count {
         Snapshot.ports(dir: CommandLine.arguments[i + 1]); exit(0)
     }
+    // `AgentHUD --snapshot-pets <file.png>`: every desk pet state on light and dark backgrounds.
+    if let i = CommandLine.arguments.firstIndex(of: "--snapshot-pets"), i + 1 < CommandLine.arguments.count {
+        _ = NSApplication.shared
+        DeskPetsView.renderSheet(to: CommandLine.arguments[i + 1]); exit(0)
+    }
     // First, before anything reads or creates ~/.agenthud.
     Migration.run()
     // Exercise the same watched-chat Send path without requiring editor focus or a visible panel.

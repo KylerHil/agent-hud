@@ -349,6 +349,7 @@ make fake          # ~40 s scripted run: 5 sessions through every state, with su
 make fake-loop     # repeat forever; Ctrl-C ends the fake sessions
 make fake-clear    # end all fake sessions now
 AgentHUD.app/Contents/MacOS/Agent HUD --snapshot /tmp/snap   # render the panel, detail, dashboard to PNGs
+AgentHUD.app/Contents/MacOS/Agent HUD --snapshot-pets /tmp/pets.png  # every desk pet state on light and dark backgrounds
 AgentHUD.app/Contents/MacOS/Agent HUD --history 7             # print the last 7 days of history
 AgentHUD.app/Contents/MacOS/Agent HUD --chat <transcript.jsonl>  # print what the Coordinator's chat shows
 AgentHUD.app/Contents/MacOS/Agent HUD --snapshot-coordinator /tmp/c.png [project|pair]  # render the Coordinator
