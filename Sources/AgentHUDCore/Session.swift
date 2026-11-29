@@ -111,6 +111,10 @@ public struct Session: Identifiable, Equatable, Sendable {
     public var turnFiles: [String] = []
     public var turnCommands = 0
     public var turnTest: TestRun?
+    /// Claude is compacting the conversation: a PreCompact hook came and the compacted SessionStart hasn't yet.
+    public var compactingSince: Date?
+    /// When the last compaction finished (SessionStart with source "compact").
+    public var lastCompactedAt: Date?
 
     public init(id: String, agent: AgentKind, sessionId: String, base: SessionState, stateSince: Date, lastEventAt: Date) {
         self.id = id

@@ -18,7 +18,7 @@ public enum HookInstaller {
             case .claude:
                 ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
                  "PostToolUseFailure", "PostToolBatch", "PermissionRequest", "PermissionDenied", "Notification",
-                 "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Elicitation", "ElicitationResult"]
+                 "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Elicitation", "ElicitationResult", "PreCompact"]
             case .codex:
                 ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
                  "Stop", "Interrupt", "SubagentStart", "SubagentStop"]

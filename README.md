@@ -264,6 +264,16 @@ Agent HUD's hooks were in it.
   sync again after you rearrange windows. `AgentHUD --debug-dots` prints which sessions each dot
   stands for.
 - **Blue dots** in the menu bar are sessions in Just finished, like the cards.
+- **Desk Pets** (off by default; Menu → Desk Pets, in the panel or the menu bar): a small creature per live
+  session walks along the bottom of the screen. It carries a box while working, hops with a "!" when it needs
+  you, sparkles when it finishes, and walks home to sleep when idle. Home is a little house labelled with the
+  project's dev-server port when one is listening. As its context fills it swells; past ~85% it floats like a
+  balloon, and near full it sweats and trembles. While Claude compacts, a press stomps on it; when compaction
+  ends the pet springs back to size and the summary pops out as a cube. Its eyes glow faintly in its state color.
+  Pets never take clicks: they fade when the pointer comes near. Hold **⌥** over a pet to see what it's doing and
+  click to jump to its session, or over a house to open that port (right-click either for more). Choose the size
+  (Small to Extra Large) and screen in the same menu. Pets stay out of full-screen apps, screenshots and screen
+  shares, and follow Reduce Motion. The compaction press needs the `PreCompact` hook: reinstall hooks once.
 - **Notifications** have Show, Snooze 10 min, and Mute Session. "Finished" (off by default, and only
   for turns of 2 min or more) says how long the turn took, what it edited and ran, and whether its
   tests passed, with Show Details.

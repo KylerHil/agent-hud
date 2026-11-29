@@ -169,6 +169,8 @@ public enum TranscriptProbe {
         for line in tailLines(path, bytes: 256 * 1024).reversed() {
             switch agent {
             case .claude:
+                // Newer than any reply: the conversation was just compacted, so its context is nearly empty.
+                if line.contains("\"subtype\":\"compact_boundary\"") { return ContextUsage(tokens: 0, window: nil) }
                 guard line.contains("\"type\":\"assistant\""), line.contains("\"usage\""),
                       let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                       let msg = obj["message"] as? [String: Any], let u = msg["usage"] as? [String: Any] else { continue }

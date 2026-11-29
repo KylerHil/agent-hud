@@ -19,7 +19,7 @@ public enum HookPayload {
         e.toolName = str("tool_name")
         e.toolUseId = str("tool_use_id")
         e.notificationType = str("notification_type")
-        e.source = str("source") ?? str("reason") ?? str("error_type")
+        e.source = str("source") ?? str("reason") ?? str("error_type") ?? str("trigger")
         e.origin = "hook"
 
         let message = str("notification_text") ?? str("message") ?? str("error_message")

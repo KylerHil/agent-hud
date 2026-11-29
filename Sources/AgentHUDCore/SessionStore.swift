@@ -70,14 +70,22 @@ public final class SessionStore {
 
         switch e.event {
         case "SessionStart":
-            if e.source != "compact" {
+            if e.source == "compact" {
+                s.compactingSince = nil
+                s.lastCompactedAt = now
+                record(&s, now, "Compacted")
+            } else {
                 s.base = .idle
                 s.pending.removeAll()
                 s.subagents.removeAll()
                 s.endedAt = nil
                 s.error = nil
             }
+        case "PreCompact":
+            s.compactingSince = now
+            record(&s, now, "Compacting", note: e.source == "manual" ? "/compact" : "context nearly full")
         case "UserPromptSubmit":
+            s.compactingSince = nil
             s.base = .running
             s.pending.removeAll()
             s.error = nil
@@ -165,6 +173,7 @@ public final class SessionStore {
             s.pending.removeValue(forKey: Self.elicitKey)
         case "Stop", "StopFailure", "Interrupt", "Interrupted":
             if scope == nil {
+                s.compactingSince = nil
                 s.base = .idle
                 s.pending.removeAll()
                 s.currentDetail = nil
@@ -195,6 +204,7 @@ public final class SessionStore {
                 s.pending = s.pending.filter { $0.value.scope != scope }
             }
         case "SessionEnd", "ProcessExited":
+            s.compactingSince = nil
             s.base = .ended
             s.endedAt = now
             s.pending.removeAll()

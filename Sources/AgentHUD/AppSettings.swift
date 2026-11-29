@@ -64,6 +64,13 @@ final class AppSettings {
     }
     /// Editor window folder names in AeroSpace's tree order, from the last "Sync Dot Order". Empty: urgency order.
     var dotOrder: [String] { didSet { defaults.set(dotOrder, forKey: "dotOrder") } }
+    /// A small creature per session along the bottom of the screen. Off until turned on in the Menu; independent
+    /// of whether the panel is shown.
+    var deskPets: Bool { didSet { defaults.set(deskPets, forKey: "deskPets") } }
+    /// The display pets live on, by name ("" = the main screen, with the menu bar).
+    var deskPetsScreen: String { didSet { defaults.set(deskPetsScreen, forKey: "deskPetsScreen") } }
+    /// 0 Small … 3 Extra Large (`DeskPetsController.sizes`).
+    var deskPetsSize: Int { didSet { defaults.set(deskPetsSize, forKey: "deskPetsSize") } }
 
     init() {
         defaults.register(defaults: [
@@ -75,7 +82,7 @@ final class AppSettings {
             "dashboardRange": "today", "checkForUpdates": true, "groupByProject": false, "installUpdatesAutomatically": true,
             "lastUpdateCheck": 0.0, "finishedMinMinutes": 2.0, "showContextGauge": true, "claudeContextWindow": 0,
             "launchHost": "automatic", "showTerminalSessions": true, "showTmuxSessions": true,
-            "showEditorSessions": true, "showAppSessions": true, "homeDetailed": false,
+            "showEditorSessions": true, "showAppSessions": true, "homeDetailed": false, "deskPets": false, "deskPetsScreen": "", "deskPetsSize": 0,
         ])
         opacity = defaults.double(forKey: "opacity")
         collapsed = defaults.bool(forKey: "collapsed")
@@ -117,6 +124,9 @@ final class AppSettings {
         showAppSessions = defaults.bool(forKey: "showAppSessions")
         dismissedSuggestions = Set(defaults.stringArray(forKey: "dismissedSuggestions") ?? [])
         dotOrder = defaults.stringArray(forKey: "dotOrder") ?? []
+        deskPets = defaults.bool(forKey: "deskPets")
+        deskPetsScreen = defaults.string(forKey: "deskPetsScreen") ?? ""
+        deskPetsSize = defaults.integer(forKey: "deskPetsSize")
     }
 
     var staleAfter: TimeInterval { staleMinutes * 60 }

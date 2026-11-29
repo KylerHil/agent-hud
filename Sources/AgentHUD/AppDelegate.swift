@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The collapsed panel, beside the dots. Only there in pill mode.
     var pillItem: NSStatusItem?
     var notifier: Notifier!
+    var deskPets: DeskPetsController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = PanelController(model: model)
@@ -32,6 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.updater.start()
         if settings.panelVisible { panel.show() }
         applyHotKeys()
+        deskPets = DeskPetsController(model: model)
+        observeDeskPets()
+    }
+
+    /// Desk pets follow their own setting, whether or not the panel is shown.
+    private func observeDeskPets() {
+        let on = withObservationTracking { settings.deskPets } onChange: { [weak self] in
+            Task { @MainActor in self?.observeDeskPets() }
+        }
+        deskPets.setEnabled(on)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -328,6 +339,7 @@ extension AppDelegate: NSMenuDelegate {
         hotkey(add(menu, settings.collapsed ? "Expand Panel" : "Collapse to Pill", #selector(toggleCollapsed), ""),
                settings.collapseShortcut)
         add(menu, "Show Idle Sessions", #selector(toggleShowIdle), "").state = settings.showIdle ? .on : .off
+        menu.addItem(deskPetsItem())
         menu.addItem(pauseItem())
         hotkey(add(menu, "Coordinator", #selector(openCoordinator), ""), settings.coordinatorShortcut)
         add(menu, "Dashboard…", #selector(openDashboard), "")
@@ -376,6 +388,46 @@ extension AppDelegate: NSMenuDelegate {
         if state == .needsInput, let p = s.primaryPending {
             item.toolTip = [p.reason, p.detail].compactMap { $0 }.joined(separator: " · ")
         }
+        return item
+    }
+
+    /// Desk Pets ▸ on/off, size and screen.
+    private func deskPetsItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Desk Pets", action: nil, keyEquivalent: "")
+        item.state = settings.deskPets ? .on : .off
+        let sub = NSMenu()
+        let show = NSMenuItem(title: "Show Desk Pets", action: #selector(toggleDeskPets), keyEquivalent: "")
+        show.target = self
+        show.state = settings.deskPets ? .on : .off
+        show.toolTip = "A little creature per session along the bottom of the screen. They fade when you point near "
+            + "them; hold ⌥ and click a pet or its house."
+        sub.addItem(show)
+        sub.addItem(.separator())
+        sub.addItem(.sectionHeader(title: "Size"))
+        for (i, size) in DeskPetsController.sizes.enumerated() {
+            let s = NSMenuItem(title: size.name, action: #selector(setDeskPetsSize(_:)), keyEquivalent: "")
+            s.target = self
+            s.tag = i
+            s.state = settings.deskPetsSize == i ? .on : .off
+            sub.addItem(s)
+        }
+        sub.addItem(.separator())
+        sub.addItem(.sectionHeader(title: "Screen"))
+        let choices = DeskPetsController.screenChoices()
+        let chosen = choices.contains { $0.key == settings.deskPetsScreen } ? settings.deskPetsScreen : ""
+        let main = NSMenuItem(title: "Main Screen", action: #selector(setDeskPetsScreen(_:)), keyEquivalent: "")
+        main.target = self
+        main.representedObject = ""
+        main.state = chosen.isEmpty ? .on : .off
+        sub.addItem(main)
+        for c in choices {
+            let s = NSMenuItem(title: c.key, action: #selector(setDeskPetsScreen(_:)), keyEquivalent: "")
+            s.target = self
+            s.representedObject = c.key
+            s.state = chosen == c.key ? .on : .off
+            sub.addItem(s)
+        }
+        item.submenu = sub
         return item
     }
 
@@ -444,6 +496,9 @@ extension AppDelegate: NSMenuDelegate {
     @objc func resetDotOrder() { settings.dotOrder = [] }
     @objc func toggleCollapsed() { settings.collapsed.toggle(); panel.show() }
     @objc func toggleShowIdle() { settings.showIdle.toggle() }
+    @objc func toggleDeskPets() { settings.deskPets.toggle() }
+    @objc func setDeskPetsSize(_ sender: NSMenuItem) { settings.deskPetsSize = sender.tag }
+    @objc func setDeskPetsScreen(_ sender: NSMenuItem) { settings.deskPetsScreen = sender.representedObject as? String ?? "" }
     @objc func checkForUpdates() {
         model.updater.check()
         model.openSettings(.general)

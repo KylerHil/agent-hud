@@ -1664,6 +1664,7 @@ struct PanelMenu: View {
             }
             Button { model.open(.today) } label: { Label("Today's Time", systemImage: "clock") }
             Button { model.actions.openDashboard() } label: { Label("Dashboard", systemImage: "chart.bar.xaxis") }
+            DeskPetsMenu(settings: model.settings)
             if model.canSyncDotOrder {
                 Divider()
                 Button { model.syncDotOrder() } label: {
@@ -1697,6 +1698,36 @@ struct PanelMenu: View {
         }
         .help("Find, Coordinator, today's time, dashboard and settings")
         .accessibilityLabel(model.coordinator.approvals.isEmpty ? "Menu" : "Menu, \(model.coordinator.approvals.count) Coordinator approvals waiting")
+    }
+}
+
+/// Menu → Desk Pets ▸ on/off, size and screen.
+struct DeskPetsMenu: View {
+    let settings: AppSettings
+
+    var body: some View {
+        Menu {
+            Toggle("Show Desk Pets", isOn: Binding(get: { settings.deskPets }, set: { settings.deskPets = $0 }))
+            Divider()
+            Picker("Size", selection: Binding(get: { settings.deskPetsSize }, set: { settings.deskPetsSize = $0 })) {
+                ForEach(Array(DeskPetsController.sizes.enumerated()), id: \.offset) { i, size in
+                    Text(size.name).tag(i)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            let choices = DeskPetsController.screenChoices().map(\.key)
+            Picker("Screen", selection: Binding(
+                get: { choices.contains(settings.deskPetsScreen) ? settings.deskPetsScreen : "" },
+                set: { settings.deskPetsScreen = $0 })) {
+                Text("Main Screen").tag("")
+                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(settings.deskPets ? "Desk Pets · On" : "Desk Pets", systemImage: "pawprint")
+        }
+        .help("A little creature per session along the bottom of the screen. Hold ⌥ and click a pet or its house.")
     }
 }
 
