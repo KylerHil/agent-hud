@@ -75,7 +75,7 @@ public struct DeskPetWorld: Sendable {
     /// One stomp of the compactor: down, squish, up, pause.
     public static let stompLength = 1.4
     /// Stomps played when the compaction's end arrives without its start (hooks without PreCompact).
-    public static let quickStomps = 3
+    public static let quickStomps = 1
     /// After the press lets go: the spring back and the summary cube landing.
     public static let releaseLength = 1.4
     /// Bloat past which a pet floats like a balloon (~84% full), and its highest float.

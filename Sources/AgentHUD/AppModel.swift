@@ -321,6 +321,16 @@ final class AppModel {
     func refreshLegacyHooks() {
         let legacy = HookInstaller.Target.allCases.contains { HookInstaller.hasLegacyHooks($0) }
         if legacy != legacyHooks { legacyHooks = legacy }
+        let missing = legacy ? [] : HookInstaller.Target.allCases.flatMap { HookInstaller.missingEvents($0) }
+        if missing != missingHookEvents { missingHookEvents = missing }
+    }
+
+    /// Events a newer Agent HUD hooks that the installed hooks don't have yet (e.g. PreCompact); Install Hooks adds them.
+    private(set) var missingHookEvents: [String] = []
+
+    /// Compacted in the last 90 s: its context is re-read even while idle, since a manual /compact happens then.
+    private func recentlyCompacted(_ s: Session) -> Bool {
+        s.lastCompactedAt.map { now.timeIntervalSince($0) < 90 } ?? false
     }
 
     func start() {
@@ -435,10 +445,11 @@ final class AppModel {
     /// Every few seconds, for running sessions: note transcript growth, refresh context use,
     /// and catch Claude's silent Esc-interrupts.
     private func probeTranscripts() {
-        for s in store.sessions.values where s.state == .running || s.id == detailID || !contextProbed.contains(s.id) {
+        for s in store.sessions.values where s.state == .running || s.id == detailID || !contextProbed.contains(s.id)
+            || recentlyCompacted(s) {
             guard let path = s.transcriptPath else { continue }
             // Idle sessions are read once, so their rows can show context too.
-            if s.state != .running && s.id != detailID {
+            if s.state != .running && s.id != detailID && !recentlyCompacted(s) {
                 contextProbed.insert(s.id)
                 refreshContext(s)
                 continue

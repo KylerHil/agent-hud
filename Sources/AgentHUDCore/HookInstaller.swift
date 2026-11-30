@@ -105,6 +105,24 @@ public enum HookInstaller {
         return text.contains(legacyMarker)
     }
 
+    /// Events this version hooks that the installed config doesn't have yet (a newer version added them).
+    /// Empty when Agent HUD's hooks aren't installed at all.
+    public static func missingEvents(_ target: Target) -> [String] {
+        guard let text = try? String(contentsOf: target.file, encoding: .utf8) else { return [] }
+        return missingEvents(target, in: text)
+    }
+
+    static func missingEvents(_ target: Target, in text: String) -> [String] {
+        guard text.contains(marker),
+              let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let hooks = obj["hooks"] as? [String: Any] else { return [] }
+        return target.events.filter { event in
+            guard let entry = hooks[event],
+                  let data = try? JSONSerialization.data(withJSONObject: entry) else { return true }
+            return !String(decoding: data, as: UTF8.self).contains(marker)
+        }
+    }
+
     public static func plan(_ target: Target, install: Bool, reporter: String = defaultReporter) throws -> Plan {
         let fm = FileManager.default
         let original = try? String(contentsOf: target.file, encoding: .utf8)

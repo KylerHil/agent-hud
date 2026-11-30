@@ -219,3 +219,42 @@ final class CompactionTests: XCTestCase {
         XCTAssertEqual(TranscriptProbe.contextUsage(url.path, agent: .claude)?.tokens, 0)
     }
 }
+
+final class CompactionContextTests: XCTestCase {
+    /// Like a real /compact: the boundary, then a big summary and hundreds of KB of re-attached files, no reply yet.
+    func testContextAfterACompactionWithLotsOfAttachmentsUsesPostTokens() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("compact-big-\(UUID().uuidString).jsonl")
+        var lines = [
+            #"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":12,"cache_read_input_tokens":958000}}}"#,
+            #"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":958000,"postTokens":44387}}"#,
+            #"{"type":"user","isCompactSummary":true,"message":{"content":"summary"}}"#,
+        ]
+        let blob = String(repeating: "x", count: 60_000)
+        for _ in 0..<8 { lines.append(#"{"type":"attachment","content":""# + blob + #""}"#) }
+        try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(TranscriptProbe.contextUsage(url.path, agent: .claude)?.tokens, 44387)
+    }
+
+    func testAReplyAfterTheCompactionWins() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("compact-reply-\(UUID().uuidString).jsonl")
+        let lines = [
+            #"{"type":"system","subtype":"compact_boundary","compactMetadata":{"postTokens":44387}}"#,
+            #"{"type":"assistant","message":{"usage":{"input_tokens":50000}}}"#,
+        ]
+        try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(TranscriptProbe.contextUsage(url.path, agent: .claude)?.tokens, 50000)
+    }
+
+    func testHooksMissingANewEventAreReported() {
+        let cmd = #"{"type":"command","command":"~/.agenthud/bin/agenthud-report --agent claude","async":true}"#
+        let all = HookInstaller.Target.claude.events.filter { $0 != "PreCompact" }
+            .map { #""\#($0)":[{"hooks":[\#(cmd)]}]"# }.joined(separator: ",")
+        let old = #"{"hooks":{\#(all)}}"#
+        XCTAssertEqual(HookInstaller.missingEvents(.claude, in: old), ["PreCompact"])
+        let current = #"{"hooks":{\#(all),"PreCompact":[{"hooks":[\#(cmd)]}]}}"#
+        XCTAssertEqual(HookInstaller.missingEvents(.claude, in: current), [])
+        XCTAssertEqual(HookInstaller.missingEvents(.claude, in: #"{"hooks":{}}"#), [], "not installed at all")
+    }
+}

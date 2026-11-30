@@ -370,7 +370,7 @@ struct ExpandedView: View {
                     PortsView(app: model, ports: model.ports, forSnapshot: forSnapshot)
                 } else {
                     if model.searching { SearchField(model: model) }
-                    if model.legacyHooks && !model.searching { legacyBanner }
+                    if (model.legacyHooks || !model.missingHookEvents.isEmpty) && !model.searching { legacyBanner }
                     if let r = model.updater.available, !model.searching { updateBanner(r) }
                     if let first = model.suggestions.first, !model.searching, !model.suggestionBannerHidden {
                         suggestionBanner(first, more: model.suggestions.count - 1)
@@ -459,7 +459,9 @@ struct ExpandedView: View {
         Button { model.openSettings(.hooks) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
-                Text("Hooks still use the old AgentWatch reporter.").foregroundStyle(.primary)
+                Text(model.legacyHooks ? "Hooks still use the old AgentWatch reporter."
+                     : "Hooks are missing \(model.missingHookEvents.joined(separator: ", ")), new in this version.")
+                    .foregroundStyle(.primary).lineLimit(2)
                 Spacer(minLength: 4)
                 Text("Update…").fontWeight(.semibold).foregroundStyle(Color.accentColor)
             }

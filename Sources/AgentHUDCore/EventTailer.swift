@@ -166,11 +166,23 @@ public enum TranscriptProbe {
 
     /// How much context the conversation is using, from the last usage record in the transcript.
     public static func contextUsage(_ path: String, agent: AgentKind) -> ContextUsage? {
-        for line in tailLines(path, bytes: 256 * 1024).reversed() {
+        if let u = contextUsage(in: tailLines(path, bytes: 256 * 1024), agent: agent) { return u }
+        // Right after a compaction Claude writes its summary and re-attached files (often several hundred KB)
+        // after the boundary and before any reply, so look further back once rather than keep the old number.
+        guard agent == .claude else { return nil }
+        return contextUsage(in: tailLines(path, bytes: 4 * 1024 * 1024), agent: agent)
+    }
+
+    static func contextUsage(in lines: [Substring], agent: AgentKind) -> ContextUsage? {
+        for line in lines.reversed() {
             switch agent {
             case .claude:
-                // Newer than any reply: the conversation was just compacted, so its context is nearly empty.
-                if line.contains("\"subtype\":\"compact_boundary\"") { return ContextUsage(tokens: 0, window: nil) }
+                // Newer than any reply: the conversation was just compacted. Its metadata says what's left.
+                if line.contains("\"subtype\":\"compact_boundary\"") {
+                    let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                    let post = (obj?["compactMetadata"] as? [String: Any])?["postTokens"] as? Int
+                    return ContextUsage(tokens: post ?? 0, window: nil)
+                }
                 guard line.contains("\"type\":\"assistant\""), line.contains("\"usage\""),
                       let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                       let msg = obj["message"] as? [String: Any], let u = msg["usage"] as? [String: Any] else { continue }
