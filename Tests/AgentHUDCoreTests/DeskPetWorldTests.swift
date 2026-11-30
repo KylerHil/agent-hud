@@ -331,6 +331,33 @@ final class DeskPetTogetherTests: XCTestCase {
         XCTAssertEqual(w.pets[0].duck, 0, accuracy: 0.001)
     }
 
+    func testHouseStepsAsideAndDucksLikeItsPet() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.pointerMode = .aside
+        w.sync([.init(id: "a", mood: .needsYou)])
+        run(&w, 1)
+        let home = w.pets[0].houseX
+        w.pointer = home - 3
+        run(&w, 1)
+        XCTAssertGreaterThanOrEqual(abs(w.pets[0].houseX - (home - 3)), DeskPetWorld.stepAside - 1, "house slid out from under the pointer")
+        run(&w, 1)
+        let held = w.pets[0].houseX
+        run(&w, 0.5)
+        XCTAssertEqual(w.pets[0].houseX, held, accuracy: 0.5, "no bouncing while the pointer stays")
+        w.pointer = nil
+        run(&w, 2)
+        XCTAssertEqual(w.pets[0].houseX, home, accuracy: 0.5, "house back in its place")
+
+        w.pointerMode = .duck
+        w.pointer = home
+        run(&w, 0.5)
+        XCTAssertEqual(w.pets[0].houseDuck, 1, accuracy: 0.001)
+        XCTAssertEqual(w.pets[0].houseX, home, accuracy: 0.5, "ducking doesn't move it")
+        w.pointer = nil
+        run(&w, 0.5)
+        XCTAssertEqual(w.pets[0].houseDuck, 0, accuracy: 0.001)
+    }
+
     func testFadeModeLeavesPetsAlone() {
         var w = DeskPetWorld(stage: 0...1000, seed: 2)
         w.sync([.init(id: "a", mood: .needsYou)])

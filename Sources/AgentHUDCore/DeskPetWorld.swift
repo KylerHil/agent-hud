@@ -63,6 +63,12 @@ public struct DeskPet: Identifiable, Equatable, Sendable {
     /// Stepped aside for the pointer (`.aside`); walks back to its spot once the pointer moves on.
     public internal(set) var dodging = false
     var displaced = false
+    /// Its house (when its project has a dev server) follows the same pointer rule: slid aside, or ducked.
+    public internal(set) var houseShift: Double = 0
+    public internal(set) var houseDuck: Double = 0
+    var houseSliding = false
+    /// Where its house stands: just right of its spot, plus any step aside.
+    public var houseX: Double { slot + DeskPetWorld.houseOffset + houseShift }
 
     /// A subagent, following its pet.
     public struct Kid: Identifiable, Equatable, Sendable {
@@ -130,6 +136,8 @@ public struct DeskPetWorld: Sendable {
     /// How close the pointer has to be for a pet to step aside or duck, and how far it steps.
     public static let pointerReach = 30.0
     public static let stepAside = 44.0
+    /// How far right of a pet's spot its house stands.
+    public static let houseOffset = 18.0
 
     /// The stretch of the window pets live in.
     public var stage: ClosedRange<Double> { didSet { if stage != oldValue { layOut() } } }
@@ -273,6 +281,7 @@ public struct DeskPetWorld: Sendable {
         for i in pets.indices {
             var p = pets[i]
             stepKids(&p, dt)
+            stepHouse(&p, dt, reduceMotion: reduceMotion)
             // The pointer: duck below the edge, or step aside and come back after.
             let near = pointer.map { abs($0 - p.x) < Self.pointerReach } ?? false
             let duckGoal = pointerMode == .duck && near && !reduceMotion ? 1.0 : 0.0
@@ -392,6 +401,32 @@ public struct DeskPetWorld: Sendable {
     }
 
     /// Moves toward `t`; true once there.
+    /// The house can't walk, but it slides aside or ducks for the pointer just like its pet, and comes back after.
+    private func stepHouse(_ p: inout DeskPet, _ dt: Double, reduceMotion: Bool) {
+        let base = p.slot + Self.houseOffset
+        let hx = base + p.houseShift
+        let near = pointer.map { abs($0 - hx) < Self.pointerReach } ?? false
+        let duckGoal = pointerMode == .duck && near && !reduceMotion ? 1.0 : 0.0
+        p.houseDuck = duckGoal > p.houseDuck ? min(1, p.houseDuck + dt * 5) : max(0, p.houseDuck - dt * 4)
+        var goal = p.houseShift
+        if pointerMode == .aside, !reduceMotion, let ptr = pointer {
+            let shifted = abs(p.houseShift) > 0.5
+            if near || shifted && abs(ptr - hx) < Self.stepAside - 0.5 {
+                let side: Double = hx >= ptr ? 1 : -1
+                var x = ptr + side * Self.stepAside
+                if x > stage.upperBound + 10 || x < stage.lowerBound - 10 { x = ptr - side * Self.stepAside }
+                goal = x - base
+            } else if abs(ptr - base) > Self.pointerReach + 6 {
+                goal = 0 // back home, but only once the pointer has left the spot
+            }
+        } else {
+            goal = 0
+        }
+        let move = 110 * dt
+        p.houseShift = abs(goal - p.houseShift) <= move ? goal : p.houseShift + (goal > p.houseShift ? move : -move)
+        p.houseSliding = p.houseShift != goal
+    }
+
     private func walk(_ p: inout DeskPet, to t: Double, speed: Double, dt: Double) -> Bool {
         let d = t - p.x
         if abs(d) <= speed * dt { p.x = t; return true }
@@ -479,6 +514,7 @@ public struct DeskPetWorld: Sendable {
             if p.presence < 1 && !p.leaving || p.leaving { return true }
             if p.isWalking || p.isPressed { return true }
             if p.duck > 0.001 && p.duck < 0.999 { return true }
+            if p.houseDuck > 0.001 && p.houseDuck < 0.999 || p.houseSliding { return true }
             var k = 0
             for kid in p.kids {
                 if kid.leaving || kid.presence < 1 { return true }

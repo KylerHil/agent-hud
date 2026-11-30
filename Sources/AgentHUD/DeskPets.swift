@@ -161,7 +161,7 @@ final class DeskPetsController: NSObject {
         var nowHovered: DeskPetsView.Target?
         var fading = false
         for p in world.pets {
-            let house = homes[p.id].map { _ in DeskPetsView.houseX(p) }
+            let house = homes[p.id].map { _ in p.houseX }
             let lo = min(p.x, house ?? p.x) - 34, hi = max(p.x, house ?? p.x) + 34
             let near = fadeMode && local.x >= lo && local.x <= hi && inBand
             let g = Double(ground)
@@ -392,8 +392,6 @@ final class DeskPetsView: NSView {
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    static func houseX(_ p: DeskPet) -> Double { p.slot + 18 }
-
     static func tint(_ agent: AgentKind) -> NSColor {
         switch agent {
         case .claude: NSColor(red: 0.85, green: 0.47, blue: 0.34, alpha: 1)
@@ -418,7 +416,12 @@ final class DeskPetsView: NSView {
             guard let home = scene.homes[p.id] else { continue }
             ctx.saveGState()
             ctx.setAlpha(p.presence * (scene.fades[p.id] ?? 1))
-            drawHouse(at: Self.houseX(p), ground: g, port: home.port, highlighted: scene.hovered == .house(p.id))
+            if p.houseDuck > 0.001 {
+                // Ducked: sink below the edge, clipped there like a pet, with the sign last to go.
+                NSBezierPath(rect: NSRect(x: p.houseX - 60, y: g - 1, width: 120, height: 400)).addClip()
+                ctx.translateBy(x: 0, y: -CGFloat(p.houseDuck) * 40)
+            }
+            drawHouse(at: p.houseX, ground: g, port: home.port, highlighted: scene.hovered == .house(p.id))
             ctx.restoreGState()
         }
         // Kids behind the grown-ups.
@@ -452,7 +455,7 @@ final class DeskPetsView: NSView {
             if let p = scene.pets.first(where: { $0.id == id }), let e = scene.homes[id] {
                 let process = e.owners.first?.processName ?? e.subtitle
                 let action = e.browserURL != nil ? "click to open" : "click to show in Ports"
-                drawLabel(":\(e.port) · \(process) · \(e.title) · \(action)", above: Self.houseX(p), y: g + 48)
+                drawLabel(":\(e.port) · \(process) · \(e.title) · \(action)", above: p.houseX, y: g + 48)
             }
         case nil: break
         }
