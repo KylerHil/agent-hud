@@ -25,6 +25,8 @@ final class DeskPetsController: NSObject {
     /// Each session's last compaction already seen, so each one deflates its pet exactly once.
     private var seenCompaction: [String: Date] = [:]
     private var hovered: DeskPetsView.Target?
+    /// The caret of a text field you're typing in down by the pets: they treat it like the pointer.
+    private let typing = TypingWatcher()
     private var screenObserver: NSObjectProtocol?
 
     static let height: CGFloat = 100
@@ -154,7 +156,10 @@ final class DeskPetsController: NSObject {
         let local = CGPoint(x: (mouse.x - origin.x) / scale, y: (mouse.y - origin.y) / scale)
         let inBand = local.y >= -12 && local.y <= Double(ground) + 64 && local.x >= 0 && local.x <= window.frame.width / scale
         let fadeMode = world.pointerMode == .fade
-        world.pointer = !fadeMode && inBand && !option ? Double(local.x) : nil
+        // Typing in a text field down here counts like the pointer, so the pets keep off what you're writing.
+        typing.poll(band: window.frame)
+        let caret = typing.caretX.map { Double(($0 - origin.x) / scale) }
+        world.pointer = !fadeMode && !option ? (inBand ? Double(local.x) : caret) : nil
 
         let animating = world.isAnimating(reduceMotion: reduceMotion)
         world.step(dt: dt, reduceMotion: reduceMotion)
@@ -163,7 +168,7 @@ final class DeskPetsController: NSObject {
         for p in world.pets {
             let house = homes[p.id].map { _ in p.houseX }
             let lo = min(p.x, house ?? p.x) - 34, hi = max(p.x, house ?? p.x) + 34
-            let near = fadeMode && local.x >= lo && local.x <= hi && inBand
+            let near = fadeMode && (local.x >= lo && local.x <= hi && inBand || caret.map { $0 >= lo && $0 <= hi } ?? false)
             let g = Double(ground)
             if option && abs(local.x - p.x) < 18 && local.y >= g - 4 && local.y <= g + 40 {
                 nowHovered = .pet(p.id)

@@ -369,3 +369,27 @@ final class DeskPetTogetherTests: XCTestCase {
         XCTAssertEqual(w.pets[0].duck, 0)
     }
 }
+
+final class TypingSpotTests: XCTestCase {
+    // A 1000 pt tall main screen; the pets' strip is its bottom 100 pt (AppKit coordinates).
+    let band = CGRect(x: 0, y: 0, width: 1600, height: 100)
+
+    func testCaretInAFieldDownByThePets() {
+        // Messages' field, 40 pt from the bottom, in Accessibility's top-left coordinates.
+        let field = CGRect(x: 100, y: 1000 - 70, width: 1200, height: 28)
+        let caret = CGRect(x: 412, y: 1000 - 66, width: 1, height: 18)
+        XCTAssertEqual(TypingSpot.spot(field: field, caret: caret, flipHeight: 1000, band: band) ?? -1, 412.5, accuracy: 0.01)
+    }
+
+    func testFieldHighUpIsIgnored() {
+        let field = CGRect(x: 100, y: 80, width: 600, height: 24) // near the top of the screen
+        XCTAssertNil(TypingSpot.spot(field: field, caret: nil, flipHeight: 1000, band: band))
+    }
+
+    func testNoUsableCaretFallsBackToWhereTextStarts() {
+        let field = CGRect(x: 100, y: 1000 - 70, width: 1200, height: 28)
+        XCTAssertEqual(TypingSpot.spot(field: field, caret: .zero, flipHeight: 1000, band: band), 160)
+        let elsewhere = CGRect(x: 1500, y: 20, width: 1, height: 18) // a made-up rect outside the field
+        XCTAssertEqual(TypingSpot.spot(field: field, caret: elsewhere, flipHeight: 1000, band: band), 160)
+    }
+}

@@ -1733,6 +1733,9 @@ struct DeskPetsMenu: View {
                     Text("Duck Down").tag(DeskPetWorld.PointerMode.duck)
                 }
                 .pickerStyle(.inline).labelsHidden()
+                if !ChatWatcher.isTrusted {
+                    Button("Also While Typing: Allow Accessibility…") { ChatWatcher.requestAccess() }
+                }
             }
             Section {
                 Toggle("Project Colors", isOn: bind({ settings.deskPetsProjectColors }, { settings.deskPetsProjectColors = $0 }))

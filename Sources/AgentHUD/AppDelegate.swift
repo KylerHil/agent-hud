@@ -430,6 +430,12 @@ extension AppDelegate: NSMenuDelegate {
         choice("Fade Out", #selector(setDeskPetsPointer(_:)), "fade", pointer == .fade)
         choice("Step Aside", #selector(setDeskPetsPointer(_:)), "aside", pointer == .aside)
         choice("Duck Down", #selector(setDeskPetsPointer(_:)), "duck", pointer == .duck)
+        if !ChatWatcher.isTrusted {
+            // Pets keep off text you're typing down by them, which needs Accessibility to find the text field.
+            let a = NSMenuItem(title: "Also While Typing: Allow Accessibility…", action: #selector(allowDeskPetsTyping), keyEquivalent: "")
+            a.target = self
+            sub.addItem(a)
+        }
         sub.addItem(.separator())
         toggle("Project Colors", #selector(toggleDeskPetsProjectColors), settings.deskPetsProjectColors)
         toggle("What They're Doing", #selector(toggleDeskPetsDoing), settings.deskPetsDoing)
@@ -538,6 +544,7 @@ extension AppDelegate: NSMenuDelegate {
     @objc func toggleDeskPetsProjectColors() { settings.deskPetsProjectColors.toggle() }
     @objc func toggleDeskPetsNameTags() { settings.deskPetsNameTags.toggle() }
     @objc func toggleDeskPetsDoing() { settings.deskPetsDoing.toggle() }
+    @objc func allowDeskPetsTyping() { ChatWatcher.requestAccess() }
     @objc func toggleDeskPetsSubagents() { settings.deskPetsSubagents.toggle() }
     @objc func toggleDeskPetsNapPile() { settings.deskPetsNapPile.toggle() }
     @objc func setDeskPetsScreen(_ sender: NSMenuItem) { settings.deskPetsScreen = sender.representedObject as? String ?? "" }
