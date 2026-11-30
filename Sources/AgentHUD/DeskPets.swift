@@ -191,7 +191,7 @@ final class DeskPetsController: NSObject {
             view.scene = DeskPetsView.Scene(pets: world.pets, fades: fades, hovered: hovered,
                                             info: info(), homes: homes, reduceMotion: reduceMotion, scale: scale,
                                             look: DeskPetLook(setting: s.deskPetsLook), ground: ground,
-                                            nameTags: s.deskPetsNameTags)
+                                            nameTags: s.deskPetsNameTags, doing: s.deskPetsDoing)
         }
         let busy = world.isAnimating(reduceMotion: reduceMotion) || fading
         schedule(busy ? 1.0 / 30 : gentle ? 1.0 / 15 : 0.15)
@@ -269,10 +269,14 @@ final class DeskPetsController: NSObject {
             // The eyes glow in the same color as its menu bar dot; asleep (idle) they're closed, so no glow.
             let glow: NSColor? = model.isJustFinished(s) ? .controlAccentColor
                 : [.needsInput, .running, .stale, .unknown].contains(state) ? state.nsColor : nil
+            // The bubble: what it's doing this moment, in the panel's words ("Editing DeskPets.swift").
+            var doing: String?
+            if isCompacting(s) { doing = "Compacting…" }
+            else if state == .running, let d = s.currentDetail, !d.isEmpty { doing = AppModel.activity(d) }
             let byProject = model.settings.deskPetsProjectColors
             return .init(name: s.projectName, detail: detail, agent: s.agent, glow: glow,
                          color: byProject ? DeskPetsView.projectColor(s.projectKey) : DeskPetsView.tint(s.agent),
-                         collar: byProject)
+                         collar: byProject, doing: doing)
         }
     }
 
@@ -365,6 +369,8 @@ final class DeskPetsView: NSView {
         var color: NSColor
         /// Colored by project: a collar in the agent's color keeps Claude and Codex apart.
         var collar = false
+        /// What it's doing right now, for its little bubble; nil when it isn't working.
+        var doing: String? = nil
     }
 
     /// What ⌥ is pointing at.
@@ -384,6 +390,7 @@ final class DeskPetsView: NSView {
         var look: DeskPetLook = .blob
         var ground: CGFloat = 8
         var nameTags = false
+        var doing = true
     }
 
     weak var controller: DeskPetsController?
@@ -444,6 +451,20 @@ final class DeskPetsView: NSView {
                 tags.append(r)
             }
             ctx.restoreGState()
+        }
+        // What each working pet is doing, in a small bubble over its head. A pet you're pointing at with ⌥
+        // shows its full label instead, and a bubble that would cover another is left out.
+        if scene.doing {
+            var taken: [NSRect] = []
+            for p in scene.pets where !p.leaving && p.duck < 0.5 && scene.hovered != .pet(p.id) {
+                guard let text = scene.info[p.id]?.doing else { continue }
+                let h = DeskPetWorld.shape(p, reduceMotion: true).height
+                let y = g + 14 + 20 * h + (p.isFloating ? CGFloat(DeskPetWorld.floatHeight) : 0)
+                ctx.saveGState()
+                ctx.setAlpha(p.presence * (scene.fades[p.id] ?? 1) * (1 - p.duck * 2))
+                if let r = drawDoing(text, above: p.x, y: y, avoiding: taken) { taken.append(r) }
+                ctx.restoreGState()
+            }
         }
         switch scene.hovered {
         case .pet(let id):
@@ -557,8 +578,10 @@ final class DeskPetsView: NSView {
         }
 
         // Eyes, with a soft glow in its state color (none asleep).
+        let reading = p.mood == .working && pose == nil && !floating
         let state: DeskPetEyes = p.isAsleep ? .closed
             : (squish > 0.15 || shivering) ? .squint
+            : reading ? .open(lookUp: -1.2, glance: 0) // eyes down on its book
             : .open(lookUp: pose != nil ? 1.3 : 0, glance: pose == nil ? f * 0.8 : 0)
         if let glow = info.glow, !p.isAsleep {
             let strength = 0.55 + 0.25 * min(1, hop)
@@ -586,21 +609,23 @@ final class DeskPetsView: NSView {
 
         if let pose { drawPress(pose, x: x, by: by, top: top, bw: bw, bloat: CGFloat(DeskPetWorld.bloat(p.fullness)), squish: squish) }
 
-        // After the press lets go: the compacted summary pops out as a little cube and lands on its head (its
-        // new box, if it's working) or beside it.
+        // Working: it reads an open book held in front of it, turning a page now and then.
+        if reading {
+            let eyeY = eyes.map(\.y).min() ?? by + bh * 0.5
+            drawBook(x: x, y: max(by - 1, eyeY - 14), clock: rm ? 0 : p.clock)
+        }
+
+        // After the press lets go: the compacted summary pops out as a little cube and lands beside it.
         let releasing = p.sincePress < DeskPetWorld.releaseLength && !rm
         if releasing {
             let t = CGFloat(p.sincePress / DeskPetWorld.releaseLength)
-            let onHead = p.mood == .working
-            let endX = onHead ? x : x + bw / 2 + 9, endY = onHead ? top : g
+            let endX = x + bw / 2 + 9, endY = g
             let cx = x + (endX - x) * t
             let cy = top + 6 + (endY - top - 6) * t + 34 * t * (1 - t) * 2
             drawBox(NSRect(x: cx - 5, y: cy, width: 10, height: 9))
         }
 
         switch p.mood {
-        case .working where pose == nil && !releasing && !floating:
-            drawBox(NSRect(x: x - 6, y: top, width: 12, height: 9))
         case .needsYou where pose == nil:
             let c = NSPoint(x: x + bw / 2 + 1, y: top + 8)
             NSColor.systemOrange.setFill()
@@ -666,6 +691,44 @@ final class DeskPetsView: NSView {
         return pill
     }
 
+    /// An open book, held up in front of it: a cover, two cream pages with a few lines, and every few seconds
+    /// a page lifting over from right to left.
+    private func drawBook(x: CGFloat, y: CGFloat, clock: Double) {
+        let w: CGFloat = 7, h: CGFloat = 6 // each page
+        let cover = NSBezierPath()
+        cover.move(to: NSPoint(x: x - w - 1.5, y: y + 1)); cover.line(to: NSPoint(x: x, y: y - 1.5))
+        cover.line(to: NSPoint(x: x + w + 1.5, y: y + 1)); cover.line(to: NSPoint(x: x + w + 1.5, y: y + h + 1))
+        cover.line(to: NSPoint(x: x, y: y + h - 1)); cover.line(to: NSPoint(x: x - w - 1.5, y: y + h + 1)); cover.close()
+        NSColor(red: 0.30, green: 0.36, blue: 0.78, alpha: 1).setFill(); cover.fill()
+        let paper = NSColor(red: 1, green: 0.98, blue: 0.92, alpha: 1)
+        let ink = NSColor(white: 0.55, alpha: 1)
+        for side in [CGFloat(-1), 1] {
+            let page = NSBezierPath()
+            page.move(to: NSPoint(x: x, y: y)); page.line(to: NSPoint(x: x + side * w, y: y + 1.5))
+            page.line(to: NSPoint(x: x + side * w, y: y + h + 0.5)); page.line(to: NSPoint(x: x, y: y + h - 1)); page.close()
+            paper.setFill(); page.fill()
+            let lines = NSBezierPath()
+            for k in 1...2 {
+                let ly = y + CGFloat(k) * 2 + 0.3
+                lines.move(to: NSPoint(x: x + side * 1.8, y: ly)); lines.line(to: NSPoint(x: x + side * (w - 1.8), y: ly + 1.1))
+            }
+            ink.setStroke(); lines.lineWidth = 0.6; lines.stroke()
+        }
+        NSColor(white: 0.45, alpha: 1).setStroke()
+        let spine = NSBezierPath(); spine.move(to: NSPoint(x: x, y: y)); spine.line(to: NSPoint(x: x, y: y + h - 1))
+        spine.lineWidth = 0.7; spine.stroke()
+        // Turning a page: for 0.5 s out of every 4, a page swings across the spine.
+        let t = clock.truncatingRemainder(dividingBy: 4)
+        if t < 0.5 {
+            let reach = w * CGFloat(cos(t / 0.5 * .pi)) // +w (right) → −w (left)
+            let page = NSBezierPath()
+            page.move(to: NSPoint(x: x, y: y)); page.line(to: NSPoint(x: x + reach, y: y + 1.5 + 2 * CGFloat(sin(t / 0.5 * .pi))))
+            page.line(to: NSPoint(x: x + reach, y: y + h + 0.5 + 2 * CGFloat(sin(t / 0.5 * .pi)))); page.line(to: NSPoint(x: x, y: y + h - 1)); page.close()
+            paper.blended(withFraction: 0.08, of: .black)?.setFill(); page.fill()
+            NSColor(white: 0.6, alpha: 1).setStroke(); page.lineWidth = 0.5; page.stroke()
+        }
+    }
+
     private func drawBox(_ box: NSRect) {
         NSColor(red: 0.79, green: 0.61, blue: 0.38, alpha: 1).setFill()
         NSBezierPath(roundedRect: box, xRadius: 1.5, yRadius: 1.5).fill()
@@ -729,6 +792,33 @@ final class DeskPetsView: NSView {
         ctx.setBlendMode(.plusLighter)
         ctx.drawRadialGradient(gradient, startCenter: c, startRadius: 0, endCenter: c, endRadius: r, options: [])
         ctx.restoreGState()
+    }
+
+    /// A small speech bubble with a tail down to the pet. Fixed colors: it floats over any window, light or dark.
+    private func drawDoing(_ text: String, above x: Double, y: CGFloat, avoiding taken: [NSRect]) -> NSRect? {
+        let s = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: NSColor(white: 0.13, alpha: 1),
+        ])
+        let size = s.size()
+        let w = size.width + 12, hgt = size.height + 4
+        let rx = max(4, min(bounds.width / scene.scale - w - 4, CGFloat(x) - w / 2))
+        let rect = NSRect(x: rx, y: y + 4, width: w, height: hgt)
+        if taken.contains(where: { $0.insetBy(dx: -4, dy: 0).intersects(rect) }) { return nil }
+        let tipX = max(rect.minX + 7, min(rect.maxX - 7, CGFloat(x)))
+        let bubble = NSBezierPath(roundedRect: rect, xRadius: hgt / 2, yRadius: hgt / 2)
+        let tail = NSBezierPath()
+        tail.move(to: NSPoint(x: tipX - 3.5, y: rect.minY + 0.5))
+        tail.line(to: NSPoint(x: tipX, y: rect.minY - 3.5))
+        tail.line(to: NSPoint(x: tipX + 3.5, y: rect.minY + 0.5))
+        tail.close()
+        bubble.append(tail)
+        NSGraphicsContext.current?.cgContext.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 2,
+                                                         color: NSColor.black.withAlphaComponent(0.35).cgColor)
+        NSColor(white: 0.98, alpha: 0.97).setFill()
+        bubble.fill()
+        NSGraphicsContext.current?.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
+        s.draw(at: NSPoint(x: rect.minX + 6, y: rect.minY + 2))
+        return rect
     }
 
     private func drawLabel(_ text: String, above x: Double, y: CGFloat) {
@@ -814,7 +904,8 @@ extension DeskPetsView {
         for (i, c) in states.enumerated() {
             guard let p = one(c.1, slot: i, c.4) else { continue }
             statePets.append(p)
-            stateInfo[p.id] = Info(name: c.0, detail: "", agent: c.3, glow: c.2, color: c.3 == .claude ? claude : codex)
+            stateInfo[p.id] = Info(name: c.0, detail: "", agent: c.3, glow: c.2, color: c.3 == .claude ? claude : codex,
+                                   doing: p.mood == .working && p.press == nil && !p.isFloating ? "Editing DeskPets.swift" : nil)
         }
         // Extras: project colors + collars, a parent with two subagents, a nap pile of two, and a ducked pet.
         var extraPets: [DeskPet] = [], extraInfo: [String: Info] = [:]

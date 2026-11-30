@@ -1736,6 +1736,7 @@ struct DeskPetsMenu: View {
             }
             Section {
                 Toggle("Project Colors", isOn: bind({ settings.deskPetsProjectColors }, { settings.deskPetsProjectColors = $0 }))
+                Toggle("What They're Doing", isOn: bind({ settings.deskPetsDoing }, { settings.deskPetsDoing = $0 }))
                 Toggle("Name Tags", isOn: bind({ settings.deskPetsNameTags }, { settings.deskPetsNameTags = $0 }))
                 Toggle("Subagents Follow Along", isOn: bind({ settings.deskPetsSubagents }, { settings.deskPetsSubagents = $0 }))
                 Toggle("Idle Pets Nap Together", isOn: bind({ settings.deskPetsNapPile }, { settings.deskPetsNapPile = $0 }))

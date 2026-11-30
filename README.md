@@ -265,7 +265,8 @@ Agent HUD's hooks were in it.
   stands for.
 - **Blue dots** in the menu bar are sessions in Just finished, like the cards.
 - **Desk Pets** (off by default; Menu → Desk Pets, in the panel or the menu bar): a small creature per live
-  session walks along the bottom of the screen. It carries a box while working, hops with a "!" when it needs
+  session walks along the bottom of the screen. It reads a book while working, with a small bubble over its head saying what it's doing right now
+  ("Editing DeskPets.swift"; turn off with What They're Doing), hops with a "!" when it needs
   you, sparkles when it finishes, and walks home to sleep when idle. Home is a little house labelled with the
   project's dev-server port when one is listening. As its context fills it swells; past ~85% it floats like a
   balloon, and near full it sweats and trembles. While Claude compacts, a press stomps on it; when compaction

@@ -432,6 +432,7 @@ extension AppDelegate: NSMenuDelegate {
         choice("Duck Down", #selector(setDeskPetsPointer(_:)), "duck", pointer == .duck)
         sub.addItem(.separator())
         toggle("Project Colors", #selector(toggleDeskPetsProjectColors), settings.deskPetsProjectColors)
+        toggle("What They're Doing", #selector(toggleDeskPetsDoing), settings.deskPetsDoing)
         toggle("Name Tags", #selector(toggleDeskPetsNameTags), settings.deskPetsNameTags)
         toggle("Subagents Follow Along", #selector(toggleDeskPetsSubagents), settings.deskPetsSubagents)
         toggle("Idle Pets Nap Together", #selector(toggleDeskPetsNapPile), settings.deskPetsNapPile)
@@ -536,6 +537,7 @@ extension AppDelegate: NSMenuDelegate {
     @objc func setDeskPetsPointer(_ sender: NSMenuItem) { settings.deskPetsPointer = sender.representedObject as? String ?? "fade" }
     @objc func toggleDeskPetsProjectColors() { settings.deskPetsProjectColors.toggle() }
     @objc func toggleDeskPetsNameTags() { settings.deskPetsNameTags.toggle() }
+    @objc func toggleDeskPetsDoing() { settings.deskPetsDoing.toggle() }
     @objc func toggleDeskPetsSubagents() { settings.deskPetsSubagents.toggle() }
     @objc func toggleDeskPetsNapPile() { settings.deskPetsNapPile.toggle() }
     @objc func setDeskPetsScreen(_ sender: NSMenuItem) { settings.deskPetsScreen = sender.representedObject as? String ?? "" }

@@ -81,6 +81,7 @@ final class AppSettings {
     var deskPetsProjectColors: Bool { didSet { defaults.set(deskPetsProjectColors, forKey: "deskPetsProjectColors") } }
     /// A small name under every pet.
     var deskPetsNameTags: Bool { didSet { defaults.set(deskPetsNameTags, forKey: "deskPetsNameTags") } }
+    var deskPetsDoing: Bool { didSet { defaults.set(deskPetsDoing, forKey: "deskPetsDoing") } }
     /// Running subagents follow their pet as little ones.
     var deskPetsSubagents: Bool { didSet { defaults.set(deskPetsSubagents, forKey: "deskPetsSubagents") } }
     /// Idle pets sleep together in one heap.
@@ -98,7 +99,7 @@ final class AppSettings {
             "launchHost": "automatic", "showTerminalSessions": true, "showTmuxSessions": true,
             "showEditorSessions": true, "showAppSessions": true, "homeDetailed": false, "deskPets": false, "deskPetsScreen": "", "deskPetsSize": 0,
             "deskPetsLook": "blob", "deskPetsRoam": "right", "deskPetsPointer": "fade", "deskPetsProjectColors": false,
-            "deskPetsNameTags": false, "deskPetsSubagents": true, "deskPetsNapPile": true,
+            "deskPetsNameTags": false, "deskPetsDoing": true, "deskPetsSubagents": true, "deskPetsNapPile": true,
         ])
         opacity = defaults.double(forKey: "opacity")
         collapsed = defaults.bool(forKey: "collapsed")
@@ -148,6 +149,7 @@ final class AppSettings {
         deskPetsPointer = defaults.string(forKey: "deskPetsPointer") ?? "fade"
         deskPetsProjectColors = defaults.bool(forKey: "deskPetsProjectColors")
         deskPetsNameTags = defaults.bool(forKey: "deskPetsNameTags")
+        deskPetsDoing = defaults.bool(forKey: "deskPetsDoing")
         deskPetsSubagents = defaults.bool(forKey: "deskPetsSubagents")
         deskPetsNapPile = defaults.bool(forKey: "deskPetsNapPile")
     }

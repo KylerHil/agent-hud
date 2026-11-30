@@ -534,6 +534,11 @@ public struct DeskPetWorld: Sendable {
                 let c = p.clock.truncatingRemainder(dividingBy: Self.hopEvery)
                 return c < Self.hopLength + 0.05 || c > Self.hopEvery - 0.3
             case .finished: return p.clock < 3
+            case .working:
+                // Turning a page of its book: 0.5 s out of every 4.
+                guard p.press == nil, !p.isFloating else { return false }
+                let c = p.clock.truncatingRemainder(dividingBy: 4)
+                return c < 0.55 || c > 3.9
             default: return false
             }
         }
