@@ -23,15 +23,20 @@ fake: build ## Play a scripted set of fake sessions through the reporter
 fake-loop: build ## Replay fake sessions forever (Ctrl-C ends them)
 	scripts/fake-events.sh --loop
 
-app: build ## Assemble and ad-hoc sign build/AgentHUD.app (for local use)
+# Signed with an Apple Development certificate when this Mac has one, so macOS permissions (Accessibility)
+# granted to Agent HUD survive rebuilds and updates; ad-hoc otherwise. Override with SIGN_ID=... (or SIGN_ID=-).
+SIGN_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/{print $$2; exit}')
+SIGN := $(if $(SIGN_ID),$(SIGN_ID),-)
+
+app: build ## Assemble and sign build/AgentHUD.app (for local use)
 	@rm -rf $(APP)
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp $(BUILD_DIR)/AgentHUD $(BUILD_DIR)/agenthud-report $(BUILD_DIR)/agenthud-broker $(APP)/Contents/MacOS/
 	cp Resources/AppIcon.icns Resources/PrivacyInfo.xcprivacy $(APP)/Contents/Resources/
-	codesign --force --sign - --timestamp=none $(APP)/Contents/MacOS/agenthud-report
-	codesign --force --sign - --timestamp=none $(APP)/Contents/MacOS/agenthud-broker
-	codesign --force --sign - --timestamp=none $(APP)
+	codesign --force --sign "$(SIGN)" --timestamp=none --identifier com.xeratec.agenthud.reporter $(APP)/Contents/MacOS/agenthud-report
+	codesign --force --sign "$(SIGN)" --timestamp=none --identifier com.xeratec.agenthud.broker $(APP)/Contents/MacOS/agenthud-broker
+	codesign --force --sign "$(SIGN)" --timestamp=none $(APP)
 	@echo "built $(APP)"
 
 run: app ## Build and launch the app from build/
@@ -47,7 +52,7 @@ install: app install-reporter ## Install to ~/Applications (plus the reporter); 
 
 install-preview: app install-reporter ## Install a local preview to ~/Applications, without automatic Homebrew replacement
 	/usr/libexec/PlistBuddy -c 'Add :AgentHUDLocalPreview bool true' $(APP)/Contents/Info.plist
-	codesign --force --sign - --timestamp=none $(APP)
+	codesign --force --sign "$(SIGN)" --timestamp=none $(APP)
 	@pkill -x AgentHUD 2>/dev/null || true
 	@sleep 0.3
 	@mkdir -p "$(HOME)/Applications" "$(HOME)/.agenthud/backups/apps"

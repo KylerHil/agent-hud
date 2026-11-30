@@ -120,7 +120,7 @@ the panel offers **Update…**, which replaces the old hook entries through the 
 Needs Xcode 16 or later (or its Command Line Tools).
 
 ```sh
-make app        # build/AgentHUD.app (ad-hoc signed)
+make app        # build/AgentHUD.app (signed with your Apple Development certificate, else ad-hoc)
 make run        # build and launch from build/
 make install    # copy to ~/Applications/AgentHUD.app + ~/.agenthud/bin/agenthud-report, launch
 make install-preview # local test build; automatic Homebrew replacement stays disabled

@@ -3,7 +3,7 @@
 Releases go out through Homebrew. There's no App Store and no notarization.
 
 - **This repo (`KylerHil/agent-hud`):** each version is a GitHub Release with
-  `AgentHUD-<version>.zip` attached. The app inside is a universal, ad-hoc signed build.
+  `AgentHUD-<version>.zip` attached. The app inside is a universal build, signed with the releasing Mac's Apple Development certificate (ad-hoc when it has none).
 - **The tap (`KylerHil/homebrew-tap`):** holds `Casks/agent-hud.rb`, which points at that zip.
   Users install with `brew install --cask kylerhil/tap/agent-hud`.
 
@@ -21,7 +21,8 @@ make release VERSION=1.2.0
 That runs the tests and then:
 
 1. Sets the version in `Resources/Info.plist` and commits "Release 1.2.0".
-2. Builds for Apple silicon and Intel, assembles and ad-hoc signs `AgentHUD.app`, and zips it.
+2. Builds for Apple silicon and Intel, assembles and signs `AgentHUD.app`, and zips it. A certificate (not ad-hoc)
+   gives the app a stable identity, so Accessibility and other permissions survive updates. Set `SIGN_ID` to pick one.
 3. Tags `v1.2.0`, pushes `main` and the tag, and creates the GitHub Release with the zip and
    auto-generated notes.
 4. Writes the cask with the new version and SHA-256 into the tap and pushes it.
@@ -46,7 +47,7 @@ brew style --cask build/release/agent-hud.rb
 
 ## Later: notarizing
 
-The ad-hoc signed build works everywhere through Homebrew. If you ever want downloads that open
+The build works everywhere through Homebrew. If you ever want downloads that open
 with no Gatekeeper prompt at all (outside Homebrew), sign with a Developer ID certificate using
 `codesign --options runtime` and submit with `xcrun notarytool`. Plug that into `scripts/release.sh`
-in place of the ad-hoc `codesign` lines.
+in place of the current `codesign` lines.

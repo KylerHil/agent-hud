@@ -47,10 +47,15 @@ $PLIST -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 $PLIST -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
 cp "$BIN/AgentHUD" "$BIN/agenthud-report" "$BIN/agenthud-broker" "$APP/Contents/MacOS/"
 cp Resources/AppIcon.icns Resources/PrivacyInfo.xcprivacy "$APP/Contents/Resources/"
-# Ad-hoc signed: enough for Apple silicon to run it; the cask clears the download quarantine.
-codesign --force --sign - --identifier com.xeratec.agenthud.reporter "$APP/Contents/MacOS/agenthud-report"
-codesign --force --sign - --identifier com.xeratec.agenthud.broker "$APP/Contents/MacOS/agenthud-broker"
-codesign --force --sign - "$APP"
+# Signed with this Mac's Apple Development certificate when it has one (ad-hoc otherwise). Either runs on Apple
+# silicon, and the cask clears the download quarantine. A certificate gives the app a stable identity, so macOS
+# keeps permissions such as Accessibility across updates; ad-hoc ties them to one exact build.
+SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/{print $2; exit}')}"
+SIGN_ID="${SIGN_ID:--}"
+echo "signing with: $SIGN_ID"
+codesign --force --sign "$SIGN_ID" --timestamp=none --identifier com.xeratec.agenthud.reporter "$APP/Contents/MacOS/agenthud-report"
+codesign --force --sign "$SIGN_ID" --timestamp=none --identifier com.xeratec.agenthud.broker "$APP/Contents/MacOS/agenthud-broker"
+codesign --force --sign "$SIGN_ID" --timestamp=none "$APP"
 codesign --verify --strict --deep "$APP"
 
 ZIP="$OUT/AgentHUD-$VERSION.zip"
