@@ -271,8 +271,11 @@ Agent HUD's hooks were in it.
   balloon, and near full it sweats and trembles. While Claude compacts, a press stomps on it; when compaction
   ends the pet springs back to size and the summary pops out as a cube. Its eyes glow faintly in its state color.
   Pets never take clicks: they fade when the pointer comes near. Hold **⌥** over a pet to see what it's doing and
-  click to jump to its session, or over a house to open that port (right-click either for more). Choose the size
-  (Small to Extra Large) and screen in the same menu. Pets stay out of full-screen apps, screenshots and screen
+  click to jump to its session, or over a house to open that port (right-click either for more). The same menu
+  sets the look (Round Blob, Pixel Critter, Wisp, Tiny Bot), where they roam (Right Side or Whole Width), what
+  they do when the pointer comes near (Fade Out, Step Aside, Duck Down), Project Colors and Name Tags (off by
+  default), Subagents Follow Along (running subagents trail their pet as little ones) and Idle Pets Nap Together,
+  plus the size (Small to Extra Large) and screen. Pets stay out of full-screen apps, screenshots and screen
   shares, and follow Reduce Motion. The compaction press needs the `PreCompact` hook: reinstall hooks once.
 - **Notifications** have Show, Snooze 10 min, and Mute Session. "Finished" (off by default, and only
   for turns of 2 min or more) says how long the turn took, what it edited and ran, and whether its
