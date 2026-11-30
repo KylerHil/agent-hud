@@ -20,6 +20,10 @@ final class DeskPetsController: NSObject {
     /// The lowest local dev-server port in each pet's project: drawn as its house.
     private var homes: [String: PortEndpoint] = [:]
     private var portsByProject: [String: PortEndpoint] = [:]
+    /// How many local ports each project folder listens on, for the house sign's "+2".
+    private var portCounts: [String: Int] = [:]
+    /// Per pet: its project's ports beyond the one its house shows.
+    private var morePorts: [String: Int] = [:]
     private var portTask: Task<Void, Never>?
     private var fades: [String: Double] = [:]
     /// Each session's last compaction already seen, so each one deflates its pet exactly once.
@@ -194,7 +198,7 @@ final class DeskPetsController: NSObject {
         if animating || fading || dirty || gentle {
             let s = model.settings
             view.scene = DeskPetsView.Scene(pets: world.pets, fades: fades, hovered: hovered,
-                                            info: info(), homes: homes, reduceMotion: reduceMotion, scale: scale,
+                                            info: info(), homes: homes, morePorts: morePorts, reduceMotion: reduceMotion, scale: scale,
                                             look: DeskPetLook(setting: s.deskPetsLook), ground: ground,
                                             nameTags: s.deskPetsNameTags, doing: s.deskPetsDoing)
         }
@@ -221,9 +225,11 @@ final class DeskPetsController: NSObject {
         seenCompaction = seenCompaction.filter { id, _ in sessions[id] != nil }
         var claimed = Set<UInt16>()
         homes = [:]
+        morePorts = [:]
         for s in live {
             guard let dir = s.root ?? s.cwd, let endpoint = portsByProject[dir], !claimed.contains(endpoint.port) else { continue }
             homes[s.id] = endpoint
+            morePorts[s.id] = max(0, (portCounts[dir] ?? 1) - 1)
             claimed.insert(endpoint.port)
         }
         return before != sessions
@@ -290,11 +296,14 @@ final class DeskPetsController: NSObject {
         let known = model.portProjects
         let snapshot = await Task.detached(priority: .utility) { PortScanner.native(projects: known) }.value
         var best: [String: PortEndpoint] = [:]
+        var ports: [String: Set<UInt16>] = [:]
         for e in snapshot.endpoints where e.source == .local && e.transport == .tcp {
             guard let path = e.project?.path else { continue }
             if e.port < best[path]?.port ?? .max { best[path] = e }
+            ports[path, default: []].insert(e.port)
         }
         portsByProject = best
+        portCounts = ports.mapValues(\.count)
         lastSync = .distantPast
     }
 
@@ -390,6 +399,8 @@ final class DeskPetsView: NSView {
         var hovered: Target?
         var info: [String: Info] = [:]
         var homes: [String: PortEndpoint] = [:]
+        /// Per pet: its project's other listening ports, shown as "+2" on the house sign.
+        var morePorts: [String: Int] = [:]
         var reduceMotion = false
         var scale: CGFloat = 1
         var look: DeskPetLook = .blob
@@ -423,17 +434,21 @@ final class DeskPetsView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let g = scene.ground
         ctx.scaleBy(x: scene.scale, y: scene.scale) // everything below is in Small-size units
-        // Houses first, so a pet walking past is drawn in front.
+        // Houses first, so a pet walking past is drawn in front. Their signs are kept, so bubbles can stay off them.
+        var signs: [NSRect] = []
         for p in scene.pets {
             guard let home = scene.homes[p.id] else { continue }
             ctx.saveGState()
             ctx.setAlpha(p.presence * (scene.fades[p.id] ?? 1))
             if p.houseDuck > 0.001 {
                 // Ducked: sink below the edge, clipped there like a pet, with the sign last to go.
-                NSBezierPath(rect: NSRect(x: p.houseX - 60, y: g - 1, width: 120, height: 400)).addClip()
+                NSBezierPath(rect: NSRect(x: p.houseX - 110, y: g - 1, width: 220, height: 400)).addClip()
                 ctx.translateBy(x: 0, y: -CGFloat(p.houseDuck) * 40)
             }
-            drawHouse(at: p.houseX, ground: g, port: home.port, highlighted: scene.hovered == .house(p.id))
+            let sign = drawHouse(at: p.houseX, ground: g, project: scene.info[p.id]?.name, port: home.port,
+                                 more: scene.morePorts[p.id] ?? 0,
+                                 highlighted: scene.hovered == .house(p.id))
+            if p.houseDuck < 0.5 { signs.append(sign) }
             ctx.restoreGState()
         }
         // Kids behind the grown-ups.
@@ -464,7 +479,10 @@ final class DeskPetsView: NSView {
             for p in scene.pets where !p.leaving && p.duck < 0.5 && scene.hovered != .pet(p.id) {
                 guard let text = scene.info[p.id]?.doing else { continue }
                 let h = DeskPetWorld.shape(p, reduceMotion: true).height
-                let y = g + 14 + 20 * h + (p.isFloating ? CGFloat(DeskPetWorld.floatHeight) : 0)
+                var y = g + 14 + 20 * h + (p.isFloating ? CGFloat(DeskPetWorld.floatHeight) : 0)
+                // Standing by a house: go above its sign rather than cover it.
+                let near = signs.filter { abs($0.midX - CGFloat(p.x)) < $0.width / 2 + 70 && $0.maxY + 2 > y }
+                if let top = near.map(\.maxY).max() { y = max(y, top + 3) }
                 ctx.saveGState()
                 ctx.setAlpha(p.presence * (scene.fades[p.id] ?? 1) * (1 - p.duck * 2))
                 if let r = drawDoing(text, above: p.x, y: y, avoiding: taken) { taken.append(r) }
@@ -487,7 +505,10 @@ final class DeskPetsView: NSView {
         }
     }
 
-    private func drawHouse(at x: Double, ground g: CGFloat, port: UInt16, highlighted: Bool) {
+    /// Draws the house and its sign ("load-traxx :5037"), returning the sign's frame.
+    @discardableResult
+    private func drawHouse(at x: Double, ground g: CGFloat, project: String?, port: UInt16, more: Int = 0,
+                           highlighted: Bool) -> NSRect {
         // Fixed colors, not light/dark-mode ones: what's behind a pet can be any color in either mode.
         let fill = NSColor(white: 0.97, alpha: 1)
         let stroke = highlighted ? NSColor.controlAccentColor : NSColor(white: 0.42, alpha: 1)
@@ -509,17 +530,31 @@ final class DeskPetsView: NSView {
         NSBezierPath(roundedRect: NSRect(x: x + 3, y: g + 8, width: 6, height: 6), xRadius: 1, yRadius: 1).fill()
         NSColor(white: 0.55, alpha: 1).setFill()
         NSBezierPath(roundedRect: NSRect(x: x - 9, y: g, width: 7, height: 11), xRadius: 1.5, yRadius: 1.5).fill()
-        // The port on a small sign above the roof, so it reads on any background.
-        let label = NSAttributedString(string: ":\(port)", attributes: [
+        // The project and port on a small sign above the roof, so it reads on any background. It starts at the
+        // roof's left edge and runs right, away from its own pet (whose z's rise up to the left).
+        let label = NSMutableAttributedString()
+        if let project, !project.isEmpty {
+            let short = project.count > 14 ? String(project.prefix(13)) + "…" : project
+            label.append(NSAttributedString(string: short + " ", attributes: [
+                .font: NSFont.systemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor(white: 0.35, alpha: 1),
+            ]))
+        }
+        label.append(NSAttributedString(string: ":\(port)", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold),
             .foregroundColor: NSColor(white: 0.2, alpha: 1),
-        ])
+        ]))
+        if more > 0 { // its other ports are in the Ports tab
+            label.append(NSAttributedString(string: " +\(more)", attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.systemBlue,
+            ]))
+        }
         let ls = label.size()
-        let sign = NSRect(x: x - ls.width / 2 - 4, y: g + 34, width: ls.width + 8, height: ls.height + 2)
+        let sign = NSRect(x: x - 18, y: g + 34, width: ls.width + 8, height: ls.height + 2)
         let signPath = NSBezierPath(roundedRect: sign, xRadius: 3, yRadius: 3)
         NSColor(white: 0.97, alpha: 1).setFill(); signPath.fill()
         stroke.setStroke(); signPath.lineWidth = 1; signPath.stroke()
         label.draw(at: NSPoint(x: sign.minX + 4, y: sign.minY + 1))
+        return sign
     }
 
     private func drawPet(_ p: DeskPet, ground g: CGFloat) {
@@ -947,7 +982,7 @@ extension DeskPetsView {
         for look in DeskPetLook.allCases {
             for (bgName, bg) in [("white window", NSColor.white), ("dark window", NSColor(white: 0.12, alpha: 1))] {
                 rows.append(("\(look.name) · \(bgName)", bg, bgName.hasPrefix("white") ? .aqua : .darkAqua,
-                             Scene(pets: statePets, info: stateInfo, homes: ["asleep": home], scale: scale, look: look)))
+                             Scene(pets: statePets, info: stateInfo, homes: ["asleep": home], morePorts: ["asleep": 2], scale: scale, look: look)))
             }
         }
         rows.append(("Extras: project colors, subagents, nap pile, ducking, name tags · white window", .white, .aqua,
