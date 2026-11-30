@@ -17,18 +17,34 @@ final class TypingWatcher {
         let now = Date()
         guard !busy, now.timeIntervalSince(last) >= 0.3 else { return }
         last = now
-        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let flipHeight = NSScreen.screens.first?.frame.height else { caretX = nil; return }
+        let trusted = AXIsProcessTrusted()
+        let front = NSWorkspace.shared.frontmostApplication
+        guard trusted, let app = front, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let flipHeight = NSScreen.screens.first?.frame.height else {
+            Self.debug("trusted=\(trusted) front=\(front?.localizedName ?? "-") (skipped)")
+            caretX = nil; return
+        }
         busy = true
-        let pid = app.processIdentifier
+        let pid = app.processIdentifier, name = app.localizedName ?? "?"
         queue.async { [weak self] in
-            let x = Self.read(pid: pid).flatMap { TypingSpot.spot(field: $0.field, caret: $0.caret, flipHeight: flipHeight, band: band) }
+            let r = Self.read(pid: pid)
+            let x = r.flatMap { TypingSpot.spot(field: $0.field, caret: $0.caret, flipHeight: flipHeight, band: band) }
+            Self.debug("front=\(name) field=\(r.map { "\($0.field)" } ?? "none") caret=\(r?.caret.map { "\($0)" } ?? "none") band=\(band) → x=\(x.map { "\($0)" } ?? "nil")")
             DispatchQueue.main.async {
                 self?.caretX = x
                 self?.busy = false
             }
         }
+    }
+
+    /// `defaults write com.xeratec.agenthud deskPetsTypingDebug -bool YES` logs each check to
+    /// ~/.agenthud/pets-typing.log, to see what Accessibility reports for an app.
+    nonisolated private static func debug(_ line: String) {
+        guard UserDefaults.standard.bool(forKey: "deskPetsTypingDebug") else { return }
+        let url = URL(fileURLWithPath: NSHomeDirectory() + "/.agenthud/pets-typing.log")
+        let data = Data("\(Date()) \(line)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+        else { try? data.write(to: url) }
     }
 
     nonisolated private static let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]

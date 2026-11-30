@@ -274,7 +274,8 @@ Agent HUD's hooks were in it.
   Pets never take clicks: they fade when the pointer comes near. Hold **⌥** over a pet to see what it's doing and
   click to jump to its session, or over a house to open that port (right-click either for more). The same menu
   sets the look (Round Blob, Pixel Critter, Wisp, Tiny Bot), where they roam (Right Side or Whole Width), what
-  they do when the pointer comes near (Fade Out, Step Aside, Duck Down), Project Colors and Name Tags (off by
+  they do when the pointer comes near (Fade Out, Step Aside, Duck Down; typing in a text field down by them counts
+  too, which needs Accessibility), Project Colors and Name Tags (off by
   default), Subagents Follow Along (running subagents trail their pet as little ones) and Idle Pets Nap Together,
   plus the size (Small to Extra Large) and screen. Pets stay out of full-screen apps, screenshots and screen
   shares, and follow Reduce Motion. The compaction press needs the `PreCompact` hook: reinstall hooks once.
