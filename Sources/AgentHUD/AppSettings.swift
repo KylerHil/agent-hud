@@ -71,6 +71,20 @@ final class AppSettings {
     var deskPetsScreen: String { didSet { defaults.set(deskPetsScreen, forKey: "deskPetsScreen") } }
     /// 0 Small … 3 Extra Large (`DeskPetsController.sizes`).
     var deskPetsSize: Int { didSet { defaults.set(deskPetsSize, forKey: "deskPetsSize") } }
+    /// `DeskPetLook` raw value: blob, pixel, wisp, bot.
+    var deskPetsLook: String { didSet { defaults.set(deskPetsLook, forKey: "deskPetsLook") } }
+    /// "right": the right part of the screen; "wide": the whole width.
+    var deskPetsRoam: String { didSet { defaults.set(deskPetsRoam, forKey: "deskPetsRoam") } }
+    /// `DeskPetWorld.PointerMode` raw value: fade, aside, duck.
+    var deskPetsPointer: String { didSet { defaults.set(deskPetsPointer, forKey: "deskPetsPointer") } }
+    /// Color each pet by its project (a collar keeps the agent color) instead of by agent.
+    var deskPetsProjectColors: Bool { didSet { defaults.set(deskPetsProjectColors, forKey: "deskPetsProjectColors") } }
+    /// A small name under every pet.
+    var deskPetsNameTags: Bool { didSet { defaults.set(deskPetsNameTags, forKey: "deskPetsNameTags") } }
+    /// Running subagents follow their pet as little ones.
+    var deskPetsSubagents: Bool { didSet { defaults.set(deskPetsSubagents, forKey: "deskPetsSubagents") } }
+    /// Idle pets sleep together in one heap.
+    var deskPetsNapPile: Bool { didSet { defaults.set(deskPetsNapPile, forKey: "deskPetsNapPile") } }
 
     init() {
         defaults.register(defaults: [
@@ -83,6 +97,8 @@ final class AppSettings {
             "lastUpdateCheck": 0.0, "finishedMinMinutes": 2.0, "showContextGauge": true, "claudeContextWindow": 0,
             "launchHost": "automatic", "showTerminalSessions": true, "showTmuxSessions": true,
             "showEditorSessions": true, "showAppSessions": true, "homeDetailed": false, "deskPets": false, "deskPetsScreen": "", "deskPetsSize": 0,
+            "deskPetsLook": "blob", "deskPetsRoam": "right", "deskPetsPointer": "fade", "deskPetsProjectColors": false,
+            "deskPetsNameTags": false, "deskPetsSubagents": true, "deskPetsNapPile": true,
         ])
         opacity = defaults.double(forKey: "opacity")
         collapsed = defaults.bool(forKey: "collapsed")
@@ -127,6 +143,13 @@ final class AppSettings {
         deskPets = defaults.bool(forKey: "deskPets")
         deskPetsScreen = defaults.string(forKey: "deskPetsScreen") ?? ""
         deskPetsSize = defaults.integer(forKey: "deskPetsSize")
+        deskPetsLook = defaults.string(forKey: "deskPetsLook") ?? "blob"
+        deskPetsRoam = defaults.string(forKey: "deskPetsRoam") ?? "right"
+        deskPetsPointer = defaults.string(forKey: "deskPetsPointer") ?? "fade"
+        deskPetsProjectColors = defaults.bool(forKey: "deskPetsProjectColors")
+        deskPetsNameTags = defaults.bool(forKey: "deskPetsNameTags")
+        deskPetsSubagents = defaults.bool(forKey: "deskPetsSubagents")
+        deskPetsNapPile = defaults.bool(forKey: "deskPetsNapPile")
     }
 
     var staleAfter: TimeInterval { staleMinutes * 60 }

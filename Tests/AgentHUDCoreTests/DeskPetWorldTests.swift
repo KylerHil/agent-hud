@@ -258,3 +258,87 @@ final class CompactionContextTests: XCTestCase {
         XCTAssertEqual(HookInstaller.missingEvents(.claude, in: #"{"hooks":{}}"#), [], "not installed at all")
     }
 }
+
+final class DeskPetTogetherTests: XCTestCase {
+    private func run(_ w: inout DeskPetWorld, _ seconds: Double) { for _ in 0..<Int(seconds * 30) { w.step(dt: 1.0 / 30) } }
+
+    func testSubagentsFollowTheirPetAndLeaveWhenDone() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.sync([.init(id: "a", mood: .working, kids: ["s1": "Explore", "s2": "Plan"])])
+        run(&w, 2)
+        XCTAssertEqual(w.pets[0].kids.map(\.label), ["Explore", "Plan"])
+        XCTAssertEqual(w.pets[0].kids[0].presence, 1)
+        for (k, kid) in w.pets[0].kids.enumerated() {
+            XCTAssertEqual(kid.x, DeskPetWorld.kidSpot(w.pets[0], k), accuracy: 6, "kid \(k) trails its pet")
+        }
+        w.sync([.init(id: "a", mood: .working, kids: ["s2": "Plan"])])
+        run(&w, 1)
+        XCTAssertEqual(w.pets[0].kids.map(\.label), ["Plan"])
+    }
+
+    func testAtMostThreeKids() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.sync([.init(id: "a", mood: .working, kids: ["1": "a", "2": "b", "3": "c", "4": "d", "5": "e"])])
+        XCTAssertEqual(w.pets[0].kids.count, DeskPetWorld.maxKids)
+    }
+
+    func testKidsAtTheStageEdgeSettle() {
+        var w = DeskPetWorld(stage: 0...200, seed: 2)
+        w.sync([.init(id: "a", mood: .needsYou, kids: ["1": "Explore", "2": "Plan", "3": "Review"])])
+        w.sync([.init(id: "b", mood: .needsYou), .init(id: "a", mood: .needsYou, kids: ["1": "Explore", "2": "Plan", "3": "Review"])])
+        run(&w, 4)
+        let c = w.pets[0].clock.truncatingRemainder(dividingBy: DeskPetWorld.hopEvery)
+        if c > DeskPetWorld.hopLength + 0.05 && c < DeskPetWorld.hopEvery - 0.3 {
+            XCTAssertFalse(w.isAnimating(), "settled kids don't keep the frame rate up")
+        }
+    }
+
+    func testNapPileGathersIdlePetsAtTheRightEnd() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.napPile = true
+        w.sync([.init(id: "a", mood: .idle), .init(id: "b", mood: .working), .init(id: "c", mood: .idle)])
+        run(&w, 30)
+        let a = w.pets.first { $0.id == "a" }!, c = w.pets.first { $0.id == "c" }!
+        XCTAssertEqual(a.x, 982, accuracy: 0.5)
+        XCTAssertEqual(c.x, 970, accuracy: 0.5)
+        XCTAssertTrue(a.isAsleep && c.isAsleep)
+    }
+
+    func testStepAsideThenComeBack() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.pointerMode = .aside
+        w.sync([.init(id: "a", mood: .needsYou)])
+        run(&w, 1)
+        let home = w.pets[0].x
+        w.pointer = home + 5
+        run(&w, 1)
+        XCTAssertGreaterThanOrEqual(abs(w.pets[0].x - (home + 5)), DeskPetWorld.stepAside - 1, "out from under the pointer")
+        w.pointer = nil
+        run(&w, 3)
+        XCTAssertEqual(w.pets[0].x, home, accuracy: 0.5, "back on its spot")
+    }
+
+    func testDuckGoesDownAndComesBackUp() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.pointerMode = .duck
+        w.sync([.init(id: "a", mood: .working)])
+        run(&w, 0.5)
+        w.pointer = w.pets[0].x
+        run(&w, 0.5)
+        XCTAssertEqual(w.pets[0].duck, 1, accuracy: 0.001)
+        w.pointer = nil
+        run(&w, 0.5)
+        XCTAssertEqual(w.pets[0].duck, 0, accuracy: 0.001)
+    }
+
+    func testFadeModeLeavesPetsAlone() {
+        var w = DeskPetWorld(stage: 0...1000, seed: 2)
+        w.sync([.init(id: "a", mood: .needsYou)])
+        run(&w, 1)
+        let x = w.pets[0].x
+        w.pointer = x
+        run(&w, 1)
+        XCTAssertEqual(w.pets[0].x, x)
+        XCTAssertEqual(w.pets[0].duck, 0)
+    }
+}

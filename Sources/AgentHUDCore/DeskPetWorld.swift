@@ -56,6 +56,23 @@ public struct DeskPet: Identifiable, Equatable, Sendable {
         var finalTotal = 1
     }
 
+    /// Its running subagents, as little ones that follow it around.
+    public internal(set) var kids: [Kid] = []
+    /// 0…1: how far it has ducked below the edge for the pointer (`.duck`).
+    public internal(set) var duck: Double = 0
+    /// Stepped aside for the pointer (`.aside`); walks back to its spot once the pointer moves on.
+    public internal(set) var dodging = false
+    var displaced = false
+
+    /// A subagent, following its pet.
+    public struct Kid: Identifiable, Equatable, Sendable {
+        public let id: String
+        public internal(set) var label: String
+        public internal(set) var x: Double
+        public internal(set) var presence: Double = 0
+        var leaving = false
+    }
+
     public var isWalking: Bool { target != nil }
     public var isAsleep: Bool { mood == .idle && target == nil && press == nil }
     public var isPressed: Bool { press != nil }
@@ -92,10 +109,27 @@ public struct DeskPetWorld: Sendable {
         public var mood: DeskPetMood
         public var fullness: Double
         public var compacting: Bool
-        public init(id: String, mood: DeskPetMood, fullness: Double = 0, compacting: Bool = false) {
-            self.id = id; self.mood = mood; self.fullness = fullness; self.compacting = compacting
+        /// Running subagents: id → label (its type, e.g. "Explore").
+        public var kids: [String: String]
+        public init(id: String, mood: DeskPetMood, fullness: Double = 0, compacting: Bool = false,
+                    kids: [String: String] = [:]) {
+            self.id = id; self.mood = mood; self.fullness = fullness; self.compacting = compacting; self.kids = kids
         }
     }
+
+    /// What a pet does when the pointer comes near it (the app fades it for `.fade`).
+    public enum PointerMode: String, Sendable, CaseIterable { case fade, aside, duck }
+
+    /// Idle pets sleep together in one heap at the right end instead of each by its own spot.
+    public var napPile = false
+    public var pointerMode: PointerMode = .fade
+    /// Where the pointer is along the stage, when it's down by the pets; nil when it's elsewhere.
+    public var pointer: Double?
+    public static let maxKids = 3
+    public static let kidGap = 14.0
+    /// How close the pointer has to be for a pet to step aside or duck, and how far it steps.
+    public static let pointerReach = 30.0
+    public static let stepAside = 44.0
 
     /// The stretch of the window pets live in.
     public var stage: ClosedRange<Double> { didSet { if stage != oldValue { layOut() } } }
@@ -138,6 +172,7 @@ public struct DeskPetWorld: Sendable {
                 pet.leaving = false
                 if pet.mood != w.mood { setMood(&pet, w.mood) }
                 pet.fullnessGoal = w.fullness
+                Self.syncKids(&pet, w.kids)
                 if pet.compacting != w.compacting {
                     if !w.compacting && pet.press != nil { finished.append(pet.id) }
                     pet.compacting = w.compacting
@@ -153,6 +188,7 @@ public struct DeskPetWorld: Sendable {
                 pet.fullness = w.fullness
                 pet.fullnessGoal = w.fullness
                 pet.compacting = w.compacting
+                Self.syncKids(&pet, w.kids)
                 if w.compacting { pet.press = DeskPet.Press(from: w.fullness, to: max(0.2, w.fullness * 0.8)) }
                 pets.append(pet)
             }
@@ -165,6 +201,26 @@ public struct DeskPetWorld: Sendable {
             pets[i].x = pets[i].mood == .idle ? Self.bed(pets[i].slot) : pets[i].slot
         }
     }
+
+    /// New kids appear beside their pet; finished ones fade out. At most `maxKids`, oldest first.
+    static func syncKids(_ pet: inout DeskPet, _ wanted: [String: String]) {
+        let ids = Array(wanted.keys.sorted().prefix(maxKids))
+        for i in pet.kids.indices { pet.kids[i].leaving = !ids.contains(pet.kids[i].id) }
+        for id in ids {
+            if let i = pet.kids.firstIndex(where: { $0.id == id }) {
+                pet.kids[i].leaving = false
+                pet.kids[i].label = wanted[id] ?? ""
+            } else {
+                pet.kids.append(DeskPet.Kid(id: id, label: wanted[id] ?? "", x: pet.x - pet.facing * 10))
+            }
+        }
+    }
+
+    /// Where the k-th kid trots: behind its pet, in a line.
+    public static func kidSpot(_ p: DeskPet, _ k: Int) -> Double { p.x - p.facing * (22 + kidGap * Double(k)) }
+
+    /// `kidSpot`, kept on the stage.
+    func kidGoal(_ p: DeskPet, _ k: Int) -> Double { min(stage.upperBound, max(stage.lowerBound, Self.kidSpot(p, k))) }
 
     /// The compaction finished: the press finishes its stomp (or, if its start was never seen, stomps a few
     /// times), squeezing the pet down to its new size, then lets go.
@@ -208,8 +264,33 @@ public struct DeskPetWorld: Sendable {
     /// Advances everyone by `dt` seconds. With `reduceMotion`, pets don't walk, hop or zip; they just stand (or
     /// sleep) on their spot, and still swell and shrink with their context.
     public mutating func step(dt: Double, reduceMotion: Bool = false) {
+        // In a nap pile, idle pets lie side by side at the right end, in pet order.
+        var pileBeds: [String: Double] = [:]
+        if napPile {
+            let sleepers = pets.filter { $0.mood == .idle && !$0.leaving }
+            for (k, p) in sleepers.enumerated() { pileBeds[p.id] = stage.upperBound - 18 - Double(k) * 12 }
+        }
         for i in pets.indices {
             var p = pets[i]
+            stepKids(&p, dt)
+            // The pointer: duck below the edge, or step aside and come back after.
+            let near = pointer.map { abs($0 - p.x) < Self.pointerReach } ?? false
+            let duckGoal = pointerMode == .duck && near && !reduceMotion ? 1.0 : 0.0
+            p.duck = duckGoal > p.duck ? min(1, p.duck + dt * 5) : max(0, p.duck - dt * 4)
+            if pointerMode == .aside, p.press == nil, !reduceMotion, let ptr = pointer,
+               near || p.dodging && abs(ptr - p.x) < Self.stepAside - 0.5 {
+                let side: Double = p.x >= ptr ? 1 : -1
+                var goal = ptr + side * Self.stepAside
+                if goal > stage.upperBound - 10 || goal < stage.lowerBound + 10 { goal = ptr - side * Self.stepAside }
+                p.dodging = true; p.displaced = true
+                p.clock += dt
+                p.presence = min(1, p.presence + dt * Self.fadeRate)
+                p.target = goal
+                if walk(&p, to: goal, speed: 110, dt: dt) { p.target = nil }
+                pets[i] = p
+                continue
+            }
+            if p.dodging { p.dodging = false; p.target = nil }
             p.clock += dt
             let goal = p.leaving ? 0.0 : 1.0
             p.presence = goal > p.presence ? min(goal, p.presence + dt * Self.fadeRate)
@@ -249,8 +330,12 @@ public struct DeskPetWorld: Sendable {
                 }
             case .needsYou, .finished:
                 p.target = nil
+                // Back to its spot, but only once the pointer has left it (else it would bounce in and out).
+                if p.displaced && !reduceMotion && (pointer.map { abs($0 - p.slot) > Self.pointerReach + 6 } ?? true) {
+                    if walk(&p, to: p.slot, speed: Self.homeSpeed, dt: dt) { p.displaced = false } else { p.target = p.slot }
+                }
             case .idle:
-                let bed = Self.bed(p.slot)
+                let bed = pileBeds[p.id] ?? Self.bed(p.slot)
                 if reduceMotion || abs(p.x - bed) < 0.5 {
                     p.x = bed; p.target = nil
                 } else {
@@ -261,6 +346,23 @@ public struct DeskPetWorld: Sendable {
             pets[i] = p
         }
         pets.removeAll { $0.leaving && $0.presence <= 0 }
+    }
+
+    /// Kids trot to their spot behind their pet, fade in and out.
+    private func stepKids(_ p: inout DeskPet, _ dt: Double) {
+        guard !p.kids.isEmpty else { return }
+        var k = 0
+        for i in p.kids.indices {
+            var kid = p.kids[i]
+            kid.presence = kid.leaving ? max(0, kid.presence - dt * Self.fadeRate) : min(1, kid.presence + dt * Self.fadeRate)
+            let goal = kidGoal(p, k)
+            let d = goal - kid.x
+            let speed = max(30, abs(d) * 3)
+            kid.x = abs(d) <= speed * dt ? goal : kid.x + (d > 0 ? 1 : -1) * speed * dt
+            if !kid.leaving { k += 1 }
+            p.kids[i] = kid
+        }
+        p.kids.removeAll { $0.leaving && $0.presence <= 0 }
     }
 
     /// Advances the compactor. Each squish makes the pet a bit smaller: while the compaction runs, a quarter of
@@ -376,6 +478,13 @@ public struct DeskPetWorld: Sendable {
         pets.contains { p in
             if p.presence < 1 && !p.leaving || p.leaving { return true }
             if p.isWalking || p.isPressed { return true }
+            if p.duck > 0.001 && p.duck < 0.999 { return true }
+            var k = 0
+            for kid in p.kids {
+                if kid.leaving || kid.presence < 1 { return true }
+                if abs(kid.x - kidGoal(p, k)) > 0.5 { return true }
+                k += 1
+            }
             if abs(p.fullness - p.fullnessGoal) > 0.002 { return true }
             if reduceMotion { return false }
             if p.sincePress < Self.releaseLength + 0.6 { return true }

@@ -28,7 +28,9 @@ final class DeskPetsController: NSObject {
     private var screenObserver: NSObjectProtocol?
 
     static let height: CGFloat = 100
-    static let ground: CGFloat = 8
+    /// Where pets stand in their window: higher when name tags need room underneath.
+    static func ground(nameTags: Bool) -> CGFloat { nameTags ? 20 : 8 }
+    private var ground: CGFloat { Self.ground(nameTags: model.settings.deskPetsNameTags) }
     static let maxPets = 8
     /// Small (the original), Medium, Large, Extra Large. Pets are modelled and drawn in Small units, then scaled.
     static let sizes: [(name: String, scale: CGFloat)] = [("Small", 1), ("Medium", 1.25), ("Large", 1.5), ("Extra Large", 1.8)]
@@ -111,10 +113,13 @@ final class DeskPetsController: NSObject {
         guard let window, let screen = Self.screen(for: model.settings.deskPetsScreen) else { return }
         scale = Self.scale(for: model.settings.deskPetsSize)
         let vf = screen.visibleFrame
-        let frame = NSRect(x: vf.minX, y: vf.minY, width: vf.width, height: Self.height * scale)
+        let frame = NSRect(x: vf.minX, y: vf.minY, width: vf.width, height: (Self.height + ground - 8) * scale)
         if window.frame != frame { window.setFrame(frame, display: false) }
         let w = Double(frame.width / scale)
-        world.stage = (w * 0.42)...(w - 28 / Double(scale))
+        let s = model.settings
+        world.stage = (s.deskPetsRoam == "wide" ? 28 / Double(scale) : w * 0.42)...(w - 28 / Double(scale))
+        world.napPile = s.deskPetsNapPile
+        world.pointerMode = DeskPetWorld.PointerMode(rawValue: s.deskPetsPointer) ?? .fade
     }
 
     // MARK: - Loop
@@ -142,21 +147,24 @@ final class DeskPetsController: NSObject {
             dirty = dirty || before != scale
             dirty = syncFromModel() || dirty
         }
-        let animating = world.isAnimating(reduceMotion: reduceMotion)
-        world.step(dt: dt, reduceMotion: reduceMotion)
-
-        // Where the pointer is decides fading and whether a pet can be clicked.
+        // Where the pointer is decides fading (or stepping aside, or ducking) and whether a pet can be clicked.
         let mouse = NSEvent.mouseLocation
         let option = NSEvent.modifierFlags.contains(.option)
         let origin = window.frame.origin
         let local = CGPoint(x: (mouse.x - origin.x) / scale, y: (mouse.y - origin.y) / scale)
+        let inBand = local.y >= -12 && local.y <= Double(ground) + 64 && local.x >= 0 && local.x <= window.frame.width / scale
+        let fadeMode = world.pointerMode == .fade
+        world.pointer = !fadeMode && inBand && !option ? Double(local.x) : nil
+
+        let animating = world.isAnimating(reduceMotion: reduceMotion)
+        world.step(dt: dt, reduceMotion: reduceMotion)
         var nowHovered: DeskPetsView.Target?
         var fading = false
         for p in world.pets {
             let house = homes[p.id].map { _ in DeskPetsView.houseX(p) }
             let lo = min(p.x, house ?? p.x) - 34, hi = max(p.x, house ?? p.x) + 34
-            let near = local.x >= lo && local.x <= hi && local.y >= -12 && local.y <= Double(Self.ground) + 64
-            let g = Double(Self.ground)
+            let near = fadeMode && local.x >= lo && local.x <= hi && inBand
+            let g = Double(ground)
             if option && abs(local.x - p.x) < 18 && local.y >= g - 4 && local.y <= g + 40 {
                 nowHovered = .pet(p.id)
             } else if option, nowHovered == nil, let house, abs(local.x - house) < 20, local.y >= g - 2, local.y <= g + 46 {
@@ -179,8 +187,11 @@ final class DeskPetsController: NSObject {
 
         let gentle = world.wantsGentleFrames(reduceMotion: reduceMotion)
         if animating || fading || dirty || gentle {
+            let s = model.settings
             view.scene = DeskPetsView.Scene(pets: world.pets, fades: fades, hovered: hovered,
-                                            info: info(), homes: homes, reduceMotion: reduceMotion, scale: scale)
+                                            info: info(), homes: homes, reduceMotion: reduceMotion, scale: scale,
+                                            look: DeskPetLook(setting: s.deskPetsLook), ground: ground,
+                                            nameTags: s.deskPetsNameTags)
         }
         let busy = world.isAnimating(reduceMotion: reduceMotion) || fading
         schedule(busy ? 1.0 / 30 : gentle ? 1.0 / 15 : 0.15)
@@ -193,7 +204,7 @@ final class DeskPetsController: NSObject {
         let before = sessions
         sessions = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         world.sync(live.map { s in
-            DeskPetWorld.Want(id: s.id, mood: mood(s), fullness: fullness(s), compacting: isCompacting(s))
+            DeskPetWorld.Want(id: s.id, mood: mood(s), fullness: fullness(s), compacting: isCompacting(s), kids: kids(s))
         })
         for s in live {
             guard let done = s.lastCompactedAt else { continue }
@@ -219,6 +230,12 @@ final class DeskPetsController: NSObject {
         let f = model.contextFraction(s) ?? 0
         if let done = s.lastCompactedAt, Date().timeIntervalSince(done) < 20 { return min(f, 0.2) }
         return f
+    }
+
+    /// Running subagents, when they follow as little ones.
+    private func kids(_ s: Session) -> [String: String] {
+        guard model.settings.deskPetsSubagents else { return [:] }
+        return Dictionary(s.subagents.values.filter(\.running).map { ($0.id, $0.type) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func isCompacting(_ s: Session) -> Bool {
@@ -247,10 +264,15 @@ final class DeskPetsController: NSObject {
             }
             if isCompacting(s) { detail = "compacting its context…" }
             if let f = model.contextFraction(s), f >= 0.6, !isCompacting(s) { detail += " · \(Int(f * 100))% full" }
+            let running = s.subagents.values.filter(\.running).map(\.type).sorted()
+            if !running.isEmpty { detail += " · " + running.joined(separator: ", ") }
             // The eyes glow in the same color as its menu bar dot; asleep (idle) they're closed, so no glow.
             let glow: NSColor? = model.isJustFinished(s) ? .controlAccentColor
                 : [.needsInput, .running, .stale, .unknown].contains(state) ? state.nsColor : nil
-            return .init(name: s.projectName, detail: detail, agent: s.agent, glow: glow)
+            let byProject = model.settings.deskPetsProjectColors
+            return .init(name: s.projectName, detail: detail, agent: s.agent, glow: glow,
+                         color: byProject ? DeskPetsView.projectColor(s.projectKey) : DeskPetsView.tint(s.agent),
+                         collar: byProject)
         }
     }
 
@@ -339,6 +361,10 @@ final class DeskPetsView: NSView {
         var agent: AgentKind
         /// The eyes' faint glow: its state color.
         var glow: NSColor?
+        /// Body color: its agent's, or its project's.
+        var color: NSColor
+        /// Colored by project: a collar in the agent's color keeps Claude and Codex apart.
+        var collar = false
     }
 
     /// What ⌥ is pointing at.
@@ -355,6 +381,9 @@ final class DeskPetsView: NSView {
         var homes: [String: PortEndpoint] = [:]
         var reduceMotion = false
         var scale: CGFloat = 1
+        var look: DeskPetLook = .blob
+        var ground: CGFloat = 8
+        var nameTags = false
     }
 
     weak var controller: DeskPetsController?
@@ -373,9 +402,16 @@ final class DeskPetsView: NSView {
         }
     }
 
+    /// A steady color per project, from its name (never Swift's per-launch hash).
+    static func projectColor(_ key: String) -> NSColor {
+        let name = (key as NSString).lastPathComponent
+        let h = name.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+        return NSColor(hue: CGFloat(h % 360) / 360, saturation: 0.55, brightness: 0.86, alpha: 1)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let g = DeskPetsController.ground
+        let g = scene.ground
         ctx.scaleBy(x: scene.scale, y: scene.scale) // everything below is in Small-size units
         // Houses first, so a pet walking past is drawn in front.
         for p in scene.pets {
@@ -385,10 +421,25 @@ final class DeskPetsView: NSView {
             drawHouse(at: Self.houseX(p), ground: g, port: home.port, highlighted: scene.hovered == .house(p.id))
             ctx.restoreGState()
         }
+        // Kids behind the grown-ups.
+        for p in scene.pets {
+            guard let info = scene.info[p.id] else { continue }
+            for (k, kid) in p.kids.enumerated() {
+                ctx.saveGState()
+                ctx.setAlpha(p.presence * kid.presence * (scene.fades[p.id] ?? 1))
+                drawKid(kid, k: k, parent: p, info: info, ground: g)
+                ctx.restoreGState()
+            }
+        }
+        var tags: [NSRect] = []
         for p in scene.pets {
             ctx.saveGState()
             ctx.setAlpha(p.presence * (scene.fades[p.id] ?? 1))
             drawPet(p, ground: g)
+            // A tag that would overlap one already drawn (pets napping in a pile) is left out.
+            if scene.nameTags, let info = scene.info[p.id], let r = drawNameTag(info.name, at: CGFloat(p.x), ground: g, avoiding: tags) {
+                tags.append(r)
+            }
             ctx.restoreGState()
         }
         switch scene.hovered {
@@ -444,53 +495,50 @@ final class DeskPetsView: NSView {
 
     private func drawPet(_ p: DeskPet, ground g: CGFloat) {
         guard let info = scene.info[p.id] else { return }
-        let color = Self.tint(info.agent)
+        let look = scene.look
         let rm = scene.reduceMotion
         let x = CGFloat(p.x + DeskPetWorld.shiver(p, reduceMotion: rm)), f = CGFloat(p.facing)
         let hop = CGFloat(DeskPetWorld.hop(p, reduceMotion: rm))
-        let lift = hop * 9
+        var lift = hop * 9
         let bloat = CGFloat(DeskPetWorld.bloat(p.fullness))
         let shape = DeskPetWorld.shape(p, reduceMotion: rm)
         let pose = DeskPetWorld.pressPose(p, reduceMotion: rm)
         let squish = CGFloat(pose?.squish ?? 0)
         let bw = 24 * CGFloat(shape.width), bh = 20 * CGFloat(shape.height)
-        let floating = p.isFloating
-        let legLength = floating ? 0 : 4 * (1 - bloat * 0.5) * (1 - squish)
-        let by = g + legLength + lift          // bottom of the body
+        let floating = p.isFloating && look != .bot
+        if look == .wisp && pose == nil { lift += 4 } // wisps hover
+        let legLength: CGFloat
+        switch look {
+        case .wisp: legLength = 0
+        case .bot: legLength = 6 * (1 - squish * 0.4)
+        default: legLength = floating ? 0 : 4 * (1 - bloat * 0.5) * (1 - squish)
+        }
+        // Ducking: sink below the edge, so only the top of its head and eyes show.
+        let sink = CGFloat(p.duck) * (bh * 0.72 + legLength + 4)
+        let by = g + legLength + lift - sink
         let top = by + 2 + bh
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if p.duck > 0.001 { NSBezierPath(rect: NSRect(x: x - 120, y: g - 1, width: 240, height: 400)).addClip() }
 
         // Shadow: smaller and fainter the higher it is.
-        NSColor.black.withAlphaComponent(max(0.05, 0.16 - lift * 0.009)).setFill()
-        let sw = max(10, bw * 0.92 - lift * 1.2)
-        NSBezierPath(ovalIn: NSRect(x: x - sw / 2, y: g - 2, width: sw, height: 4)).fill()
-
-        // Legs: walking, standing, or dangling under a floating balloon.
-        let legs = NSBezierPath()
-        let spread = 5 + bloat * 4
-        if floating {
-            let sway = rm ? 0 : CGFloat(sin(p.clock * 2.2)) * 1.6
-            for side in [CGFloat(-1), 1] {
-                let lx = x + side * spread * 0.8
-                legs.move(to: NSPoint(x: lx, y: by + 4))
-                legs.curve(to: NSPoint(x: lx + sway * side, y: by - 6),
-                           controlPoint1: NSPoint(x: lx, y: by), controlPoint2: NSPoint(x: lx + sway, y: by - 3))
-            }
-        } else {
-            let swing = p.isWalking && !rm ? CGFloat(sin(p.clock * 12)) * 3.5 * (1 - bloat * 0.5) : 0
-            legs.move(to: NSPoint(x: x - spread, y: by + 5)); legs.line(to: NSPoint(x: x - spread + swing, y: g + lift * 0.4))
-            legs.move(to: NSPoint(x: x + spread, y: by + 5)); legs.line(to: NSPoint(x: x + spread - swing, y: g + lift * 0.4))
+        if p.duck < 0.5 {
+            NSColor.black.withAlphaComponent(max(0.05, 0.16 - lift * 0.009)).setFill()
+            let sw = max(10, bw * 0.92 - lift * 1.2)
+            NSBezierPath(ovalIn: NSRect(x: x - sw / 2, y: g - 2, width: sw, height: 4)).fill()
         }
-        legs.lineWidth = 3; legs.lineCapStyle = .round
-        color.setStroke(); legs.stroke()
 
-        // Body, with a shine that grows as it stretches.
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: x - bw / 2, y: by + 2, width: bw, height: bh)).fill()
-        color.blended(withFraction: 0.3 + bloat * 0.35, of: .white)?.withAlphaComponent(0.5 + bloat * 0.3).setFill()
-        NSBezierPath(ovalIn: NSRect(x: x - bw * 0.32, y: by + 2 + bh * 0.6, width: bw * (0.36 + bloat * 0.1),
-                                    height: bh * (0.22 + bloat * 0.06))).fill()
+        let body = DeskPetBody(x: x, by: by, ground: g, bw: bw, bh: bh, facing: f, color: info.color,
+                               walking: p.isWalking && !rm, floating: floating, clock: p.clock, odometer: p.x)
+        let eyes = drawBody(look, body)
+        if info.collar {
+            Self.tint(info.agent).setFill()
+            let cy = look == .bot ? by + 3.5 : by + 2 + bh * 0.22
+            NSBezierPath(roundedRect: NSRect(x: x - bw * 0.32, y: cy, width: bw * 0.64, height: 3.2), xRadius: 1.6, yRadius: 1.6).fill()
+        }
 
         // Nearly bursting: strain marks on its sides.
+        let shivering = bloat > CGFloat(DeskPetWorld.shakeAt) && DeskPetWorld.shiver(p, reduceMotion: rm) != 0
         if bloat > CGFloat(DeskPetWorld.shakeAt) && pose == nil {
             let strain = NSBezierPath()
             for side in [CGFloat(-1), 1] {
@@ -501,60 +549,26 @@ final class DeskPetsView: NSView {
                 }
             }
             strain.lineCapStyle = .round
-            NSColor.white.setStroke(); strain.lineWidth = 3; strain.stroke()   // halo, so it shows on dark and light
+            NSColor.white.setStroke(); strain.lineWidth = 3; strain.stroke()
             NSColor(white: 0.25, alpha: 1).setStroke(); strain.lineWidth = 1.3; strain.stroke()
         }
 
-        // Eyes. Asleep: closed. The press coming down: looking up at it, then squeezed shut ("> <") when it lands.
-        let ey = by + 2 + bh * 0.55
-        let ew = CGFloat(min(shape.width, 1.7))
-        let eyes = [x - 4.5 * ew + f * 1.5, x + 4.5 * ew + f * 1.5]
+        // Eyes, with a soft glow in its state color (none asleep).
+        let state: DeskPetEyes = p.isAsleep ? .closed
+            : (squish > 0.15 || shivering) ? .squint
+            : .open(lookUp: pose != nil ? 1.3 : 0, glance: pose == nil ? f * 0.8 : 0)
         if let glow = info.glow, !p.isAsleep {
-            // A soft glow around each eye in its menu bar dot's color. It lightens what's under it (rather than
-            // tinting it), so it shows even when the glow and the body are the same hue; a touch brighter mid-hop.
             let strength = 0.55 + 0.25 * min(1, hop)
-            for ex in eyes { drawGlow(at: NSPoint(x: ex, y: ey), radius: 7.5, color: glow, alpha: strength) }
+            for e in eyes { drawGlow(at: e, radius: look == .bot ? 5.5 : 7.5, color: glow, alpha: strength) }
         }
-        if p.isAsleep {
-            let lids = NSBezierPath()
-            for ex in eyes { lids.move(to: NSPoint(x: ex - 2.5, y: ey)); lids.line(to: NSPoint(x: ex + 2.5, y: ey)) }
-            lids.lineWidth = 1.5; lids.lineCapStyle = .round
-            NSColor.white.withAlphaComponent(0.9).setStroke(); lids.stroke()
-        } else if squish > 0.15 || bloat > CGFloat(DeskPetWorld.shakeAt) && DeskPetWorld.shiver(p, reduceMotion: rm) != 0 {
-            let squint = NSBezierPath()
-            squint.move(to: NSPoint(x: eyes[0] - 2.5, y: ey + 2.5)); squint.line(to: NSPoint(x: eyes[0] + 2, y: ey))
-            squint.line(to: NSPoint(x: eyes[0] - 2.5, y: ey - 2.5))
-            squint.move(to: NSPoint(x: eyes[1] + 2.5, y: ey + 2.5)); squint.line(to: NSPoint(x: eyes[1] - 2, y: ey))
-            squint.line(to: NSPoint(x: eyes[1] + 2.5, y: ey - 2.5))
-            squint.lineWidth = 1.6; squint.lineCapStyle = .round; squint.lineJoinStyle = .round
-            NSColor.white.setStroke(); squint.stroke()
-        } else {
-            let lookUp: CGFloat = pose != nil ? 1.3 : 0
-            for ex in eyes {
-                NSColor.white.setFill()
-                NSBezierPath(ovalIn: NSRect(x: ex - 3, y: ey - 3, width: 6, height: 6)).fill()
-                let c = NSPoint(x: ex + (pose == nil ? f * 0.8 : 0), y: ey + lookUp)
-                if let glow = info.glow {
-                    // A colored iris in its state color, with a dark pupil and a catchlight.
-                    glow.withAlphaComponent(1).setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x - 2.1, y: c.y - 2.1, width: 4.2, height: 4.2)).fill()
-                    NSColor(white: 0.08, alpha: 1).setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x - 1, y: c.y - 1, width: 2, height: 2)).fill()
-                    NSColor.white.setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x + 0.3, y: c.y + 0.5, width: 1.1, height: 1.1)).fill()
-                } else {
-                    NSColor(white: 0.1, alpha: 1).setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x - 1.3, y: c.y - 1.3, width: 2.6, height: 2.6)).fill()
-                }
-            }
-        }
+        drawEyes(look, eyes, state, glow: info.glow, body: body)
 
         // Puffed cheeks as it fills, and a sweat drop when it's nearly full.
-        if bloat > 0.3 {
+        if bloat > 0.3 && (look == .blob || look == .wisp), eyes.count == 2 {
             NSColor.systemPink.withAlphaComponent(0.4 * min(1, (bloat - 0.3) / 0.4)).setFill()
-            for ex in eyes {
-                let cx = ex + (ex < x ? -3.5 : 3.5)
-                NSBezierPath(ovalIn: NSRect(x: cx - 3.5, y: ey - 7.5, width: 7, height: 4)).fill()
+            for e in eyes {
+                let cx = e.x + (e.x < x ? -3.5 : 3.5)
+                NSBezierPath(ovalIn: NSRect(x: cx - 3.5, y: e.y - 7.5, width: 7, height: 4)).fill()
             }
         }
         if bloat > 0.6 && pose == nil {
@@ -567,48 +581,7 @@ final class DeskPetsView: NSView {
             drop.fill()
         }
 
-        // The compactor: a hazard-striped plate on a piston, stomping down; air bursts out the sides.
-        if let pose {
-            let plateW = max(bw + 14, 38), plateH: CGFloat = 8
-            let unsquishedTop = by + 2 + 20 * CGFloat(1 + 0.85 * DeskPetWorld.bloat(p.fullness))
-            let plateY = pose.drop <= 1 ? unsquishedTop + CGFloat(1 - pose.drop) * 36 : top
-            let ceiling = bounds.height / max(scene.scale, 0.1)
-            NSColor(white: 0.5, alpha: 1).setFill()
-            NSBezierPath(rect: NSRect(x: x - 2.5, y: plateY + plateH, width: 5, height: max(0, ceiling - plateY - plateH))).fill()
-            let plate = NSRect(x: x - plateW / 2, y: plateY, width: plateW, height: plateH)
-            let platePath = NSBezierPath(roundedRect: plate, xRadius: 2, yRadius: 2)
-            NSColor(red: 0.98, green: 0.78, blue: 0.1, alpha: 1).setFill()
-            platePath.fill()
-            NSGraphicsContext.saveGraphicsState()
-            platePath.addClip()
-            NSColor(white: 0.15, alpha: 1).setFill()
-            var sx = plate.minX - plateH
-            while sx < plate.maxX {
-                let stripe = NSBezierPath()
-                stripe.move(to: NSPoint(x: sx, y: plate.minY)); stripe.line(to: NSPoint(x: sx + 4, y: plate.minY))
-                stripe.line(to: NSPoint(x: sx + 4 + plateH, y: plate.maxY)); stripe.line(to: NSPoint(x: sx + plateH, y: plate.maxY))
-                stripe.close(); stripe.fill()
-                sx += 9
-            }
-            NSGraphicsContext.restoreGraphicsState()
-            NSColor(white: 0.25, alpha: 1).setStroke()
-            platePath.lineWidth = 1; platePath.stroke()
-            if squish > 0.3 {
-                for side in [CGFloat(-1), 1] {
-                    for k in 0..<3 {
-                        let t = CGFloat(k) / 3
-                        let r = 2.5 + squish * 2.5 - t
-                        let px = x + side * (bw / 2 + 4 + squish * 10 + t * 8)
-                        let py = by + 3 + t * 5
-                        let puff = NSBezierPath(ovalIn: NSRect(x: px - r, y: py - r, width: r * 2, height: r * 2))
-                        NSColor.white.withAlphaComponent(0.85 * squish * (1 - t * 0.5)).setFill()
-                        puff.fill()
-                        NSColor(white: 0.45, alpha: 0.7 * squish * (1 - t * 0.5)).setStroke() // shows on white too
-                        puff.lineWidth = 0.8; puff.stroke()
-                    }
-                }
-            }
-        }
+        if let pose { drawPress(pose, x: x, by: by, top: top, bw: bw, bloat: CGFloat(DeskPetWorld.bloat(p.fullness)), squish: squish) }
 
         // After the press lets go: the compacted summary pops out as a little cube and lands on its head (its
         // new box, if it's working) or beside it.
@@ -618,24 +591,13 @@ final class DeskPetsView: NSView {
             let onHead = p.mood == .working
             let endX = onHead ? x : x + bw / 2 + 9, endY = onHead ? top : g
             let cx = x + (endX - x) * t
-            let cy = top + 6 + (endY - top - 6) * t + 34 * t * (1 - t) * 4 * 0.5
-            let cube = NSRect(x: cx - 5, y: cy, width: 10, height: 9)
-            NSColor(red: 0.79, green: 0.61, blue: 0.38, alpha: 1).setFill()
-            NSBezierPath(roundedRect: cube, xRadius: 1.5, yRadius: 1.5).fill()
-            NSColor(red: 0.55, green: 0.41, blue: 0.24, alpha: 1).setStroke()
-            let tape = NSBezierPath(); tape.move(to: NSPoint(x: cube.midX, y: cube.minY)); tape.line(to: NSPoint(x: cube.midX, y: cube.maxY))
-            tape.lineWidth = 1; tape.stroke()
+            let cy = top + 6 + (endY - top - 6) * t + 34 * t * (1 - t) * 2
+            drawBox(NSRect(x: cx - 5, y: cy, width: 10, height: 9))
         }
 
         switch p.mood {
         case .working where pose == nil && !releasing && !floating:
-            // Carrying a box.
-            let box = NSRect(x: x - 6, y: top, width: 12, height: 9)
-            NSColor(red: 0.79, green: 0.61, blue: 0.38, alpha: 1).setFill()
-            NSBezierPath(roundedRect: box, xRadius: 1.5, yRadius: 1.5).fill()
-            NSColor(red: 0.55, green: 0.41, blue: 0.24, alpha: 1).setStroke()
-            let tape = NSBezierPath(); tape.move(to: NSPoint(x: x, y: box.minY)); tape.line(to: NSPoint(x: x, y: box.maxY))
-            tape.lineWidth = 1; tape.stroke()
+            drawBox(NSRect(x: x - 6, y: top, width: 12, height: 9))
         case .needsYou where pose == nil:
             let c = NSPoint(x: x + bw / 2 + 1, y: top + 8)
             NSColor.systemOrange.setFill()
@@ -652,6 +614,7 @@ final class DeskPetsView: NSView {
             }
         default: break
         }
+        if look == .bot { drawAntenna(body, light: p.isAsleep ? nil : info.glow) }
 
         // Sparkles: a just-finished turn, or springing back after the press.
         let sparkle = p.mood == .finished && p.clock < 3 ? p.clock : (p.sincePress < 1.8 ? p.sincePress * 1.6 : nil)
@@ -666,7 +629,92 @@ final class DeskPetsView: NSView {
         }
     }
 
-    private func drawGlow(at c: NSPoint, radius r: CGFloat, color: NSColor, alpha: CGFloat) {
+    /// A subagent: a little copy of its pet, trotting behind, eyes in the working color.
+    private func drawKid(_ kid: DeskPet.Kid, k: Int, parent p: DeskPet, info: Info, ground g: CGFloat) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let x = CGFloat(kid.x)
+        ctx.saveGState()
+        ctx.translateBy(x: x, y: g); ctx.scaleBy(x: 0.55, y: 0.55); ctx.translateBy(x: -x, y: -g)
+        let trotting = abs(kid.x - DeskPetWorld.kidSpot(p, k)) > 1 || p.isWalking
+        let bounce = trotting && !scene.reduceMotion ? abs(CGFloat(sin(p.clock * 10 + Double(k)))) * 3 : 0
+        let legs: CGFloat = scene.look == .wisp ? 4 : scene.look == .bot ? 6 : 4
+        let body = DeskPetBody(x: x, by: g + legs + bounce, ground: g, bw: 24, bh: 20, facing: CGFloat(p.facing),
+                               color: info.color, walking: trotting, floating: false, clock: p.clock + Double(k), odometer: kid.x)
+        NSColor.black.withAlphaComponent(0.14).setFill()
+        NSBezierPath(ovalIn: NSRect(x: x - 10, y: g - 2, width: 20, height: 4)).fill()
+        let eyes = drawBody(scene.look, body)
+        let glow = NSColor.systemGreen
+        for e in eyes { drawGlow(at: e, radius: 7, color: glow, alpha: 0.55) }
+        drawEyes(scene.look, eyes, .open(lookUp: 0, glance: CGFloat(p.facing) * 0.8), glow: glow, body: body)
+        ctx.restoreGState()
+    }
+
+    private func drawNameTag(_ name: String, at x: CGFloat, ground g: CGFloat, avoiding taken: [NSRect]) -> NSRect? {
+        let short = name.count > 16 ? String(name.prefix(15)) + "…" : name
+        let text = NSAttributedString(string: short, attributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+        let s = text.size()
+        let pill = NSRect(x: x - s.width / 2 - 5, y: g - 15, width: s.width + 10, height: s.height + 2)
+        if taken.contains(where: { $0.insetBy(dx: -3, dy: 0).intersects(pill) }) { return nil }
+        NSColor(white: 0.12, alpha: 0.72).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+        text.draw(at: NSPoint(x: pill.minX + 5, y: pill.minY + 1))
+        return pill
+    }
+
+    private func drawBox(_ box: NSRect) {
+        NSColor(red: 0.79, green: 0.61, blue: 0.38, alpha: 1).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 1.5, yRadius: 1.5).fill()
+        NSColor(red: 0.55, green: 0.41, blue: 0.24, alpha: 1).setStroke()
+        let tape = NSBezierPath(); tape.move(to: NSPoint(x: box.midX, y: box.minY)); tape.line(to: NSPoint(x: box.midX, y: box.maxY))
+        tape.lineWidth = 1; tape.stroke()
+    }
+
+    /// The compactor: a hazard-striped plate on a piston, stomping down; air bursts out the sides.
+    private func drawPress(_ pose: (drop: Double, squish: Double), x: CGFloat, by: CGFloat, top: CGFloat, bw: CGFloat,
+                           bloat: CGFloat, squish: CGFloat) {
+        let plateW = max(bw + 14, 38), plateH: CGFloat = 8
+        let unsquishedTop = by + 2 + 20 * (1 + 0.85 * bloat)
+        let plateY = pose.drop <= 1 ? unsquishedTop + CGFloat(1 - pose.drop) * 36 : top
+        let ceiling = bounds.height / max(scene.scale, 0.1)
+        NSColor(white: 0.5, alpha: 1).setFill()
+        NSBezierPath(rect: NSRect(x: x - 2.5, y: plateY + plateH, width: 5, height: max(0, ceiling - plateY - plateH))).fill()
+        let plate = NSRect(x: x - plateW / 2, y: plateY, width: plateW, height: plateH)
+        let platePath = NSBezierPath(roundedRect: plate, xRadius: 2, yRadius: 2)
+        NSColor(red: 0.98, green: 0.78, blue: 0.1, alpha: 1).setFill()
+        platePath.fill()
+        NSGraphicsContext.saveGraphicsState()
+        platePath.addClip()
+        NSColor(white: 0.15, alpha: 1).setFill()
+        var sx = plate.minX - plateH
+        while sx < plate.maxX {
+            let stripe = NSBezierPath()
+            stripe.move(to: NSPoint(x: sx, y: plate.minY)); stripe.line(to: NSPoint(x: sx + 4, y: plate.minY))
+            stripe.line(to: NSPoint(x: sx + 4 + plateH, y: plate.maxY)); stripe.line(to: NSPoint(x: sx + plateH, y: plate.maxY))
+            stripe.close(); stripe.fill()
+            sx += 9
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor(white: 0.25, alpha: 1).setStroke()
+        platePath.lineWidth = 1; platePath.stroke()
+        guard squish > 0.3 else { return }
+        for side in [CGFloat(-1), 1] {
+            for k in 0..<3 {
+                let t = CGFloat(k) / 3
+                let r = 2.5 + squish * 2.5 - t
+                let px = x + side * (bw / 2 + 4 + squish * 10 + t * 8)
+                let py = by + 3 + t * 5
+                let puff = NSBezierPath(ovalIn: NSRect(x: px - r, y: py - r, width: r * 2, height: r * 2))
+                NSColor.white.withAlphaComponent(0.85 * squish * (1 - t * 0.5)).setFill()
+                puff.fill()
+                NSColor(white: 0.45, alpha: 0.7 * squish * (1 - t * 0.5)).setStroke()
+                puff.lineWidth = 0.8; puff.stroke()
+            }
+        }
+    }
+
+    func drawGlow(at c: NSPoint, radius r: CGFloat, color: NSColor, alpha: CGFloat) {
         guard let ctx = NSGraphicsContext.current?.cgContext,
               let rgb = color.usingColorSpace(.sRGB) else { return }
         let light = rgb.blended(withFraction: 0.35, of: .white) ?? rgb
@@ -726,21 +774,25 @@ final class DeskPetsView: NSView {
 // MARK: - Snapshot
 
 extension DeskPetsView {
-    /// `AgentHUD --snapshot-pets <file.png>`: every pet state, at 2x, on a white window and a dark one, in light
-    /// and dark mode, so contrast can be checked by eye (live pets are hidden from screenshots).
+    /// `AgentHUD --snapshot-pets <file.png>`: every pet state in every look, on a white window and a dark one, plus
+    /// the extras (project colors, name tags, subagents, nap pile, ducking), at 2x. Live pets are hidden from
+    /// screenshots, so this is how their drawing gets checked by eye.
     @MainActor
     static func renderSheet(to path: String) {
-        func pet(_ want: DeskPetWorld.Want, slot: Int, _ setUp: (inout DeskPetWorld) -> Void) -> DeskPet? {
+        func steps(_ w: inout DeskPetWorld, _ seconds: Double) {
+            for _ in 0..<Int(seconds * 60) { w.step(dt: 1.0 / 60) }
+        }
+        func one(_ want: DeskPetWorld.Want, slot: Int, napPile: Bool = false, _ setUp: (inout DeskPetWorld) -> Void) -> DeskPet? {
             var w = DeskPetWorld(stage: Double(slot) * 90...Double(slot) * 90 + 90, seed: 4)
+            w.napPile = napPile
             w.sync([want])
             setUp(&w)
             return w.pets.first
         }
-        func steps(_ w: inout DeskPetWorld, _ seconds: Double) {
-            for _ in 0..<Int(seconds * 60) { w.step(dt: 1.0 / 60) }
-        }
         let green = NSColor.systemGreen, orange = NSColor.systemOrange, blue = NSColor.controlAccentColor
-        let cases: [(String, DeskPetWorld.Want, NSColor?, AgentKind, (inout DeskPetWorld) -> Void)] = [
+        let claude = tint(.claude), codex = tint(.codex)
+        typealias Case = (String, DeskPetWorld.Want, NSColor?, AgentKind, (inout DeskPetWorld) -> Void)
+        let states: [Case] = [
             ("working", .init(id: "working", mood: .working), green, .claude, { steps(&$0, 0.5) }),
             ("needs you", .init(id: "needs", mood: .needsYou), orange, .claude, { steps(&$0, 2.8 + 0.21) }),
             ("finished", .init(id: "finished", mood: .finished), blue, .codex, { steps(&$0, 1) }),
@@ -755,43 +807,76 @@ extension DeskPetsView {
                 steps(&w, 0.4)
             }),
         ]
-        var pets: [DeskPet] = [], info: [String: Info] = [:]
-        for (i, c) in cases.enumerated() {
-            guard let p = pet(c.1, slot: i, c.4) else { continue }
-            pets.append(p)
-            info[p.id] = Info(name: c.0, detail: "", agent: c.3, glow: c.2)
+        var statePets: [DeskPet] = [], stateInfo: [String: Info] = [:]
+        for (i, c) in states.enumerated() {
+            guard let p = one(c.1, slot: i, c.4) else { continue }
+            statePets.append(p)
+            stateInfo[p.id] = Info(name: c.0, detail: "", agent: c.3, glow: c.2, color: c.3 == .claude ? claude : codex)
         }
+        // Extras: project colors + collars, a parent with two subagents, a nap pile of two, and a ducked pet.
+        var extraPets: [DeskPet] = [], extraInfo: [String: Info] = [:]
+        for (i, (name, agent)) in [("load-traxx", AgentKind.claude), ("Dustcaster", .claude)].enumerated() {
+            if let p = one(.init(id: name, mood: .working), slot: i, { steps(&$0, 0.5) }) {
+                extraPets.append(p)
+                extraInfo[name] = Info(name: name, detail: "", agent: agent, glow: green, color: projectColor(name), collar: true)
+            }
+        }
+        if let p = one(.init(id: "parent", mood: .working, kids: ["1": "Explore", "2": "Plan"]), slot: 3, { steps(&$0, 3) }) {
+            extraPets.append(p)
+            extraInfo["parent"] = Info(name: "projectissuetracker", detail: "", agent: .codex, glow: green, color: codex)
+        }
+        var pile = DeskPetWorld(stage: 0...540, seed: 4)
+        pile.napPile = true
+        pile.sync([.init(id: "nap1", mood: .idle), .init(id: "nap2", mood: .idle)])
+        steps(&pile, 30)
+        for p in pile.pets {
+            extraPets.append(p)
+            extraInfo[p.id] = Info(name: "agent-watch", detail: "", agent: .claude, glow: nil, color: claude)
+        }
+        var ducker = DeskPetWorld(stage: 540...630, seed: 4)
+        ducker.pointerMode = .duck
+        ducker.sync([.init(id: "duck", mood: .working)])
+        steps(&ducker, 0.3); ducker.pointer = ducker.pets[0].x; steps(&ducker, 0.15)
+        extraPets += ducker.pets
+        extraInfo["duck"] = Info(name: "half ducked", detail: "", agent: .claude, glow: green, color: claude)
+
         let home = PortEndpoint(bindings: [PortBinding(address: "127.0.0.1", port: 3000)],
                                 project: PortProject(name: "web-app", path: "/tmp/web-app", evidence: "sample"))
         let scale: CGFloat = 2
-        let rowSize = NSSize(width: CGFloat(cases.count) * 90 * scale, height: DeskPetsController.height * scale)
-        let rows: [(String, NSColor, NSAppearance.Name)] = [
-            ("white window · light mode", .white, .aqua),
-            ("white window · dark mode", .white, .darkAqua),
-            ("dark window · dark mode", NSColor(white: 0.12, alpha: 1), .darkAqua),
-            ("dark window · light mode", NSColor(white: 0.12, alpha: 1), .aqua),
-        ]
+        let width = CGFloat(states.count) * 90 * scale
+        var rows: [(String, NSColor, NSAppearance.Name, Scene)] = []
+        for look in DeskPetLook.allCases {
+            for (bgName, bg) in [("white window", NSColor.white), ("dark window", NSColor(white: 0.12, alpha: 1))] {
+                rows.append(("\(look.name) · \(bgName)", bg, bgName.hasPrefix("white") ? .aqua : .darkAqua,
+                             Scene(pets: statePets, info: stateInfo, homes: ["asleep": home], scale: scale, look: look)))
+            }
+        }
+        rows.append(("Extras: project colors, subagents, nap pile, ducking, name tags · white window", .white, .aqua,
+                     Scene(pets: extraPets, info: extraInfo, scale: scale, look: .blob, ground: DeskPetsController.ground(nameTags: true),
+                           nameTags: true)))
         let labelH: CGFloat = 22
-        let sheet = NSImage(size: NSSize(width: rowSize.width, height: (rowSize.height + labelH) * CGFloat(rows.count)))
+        let rowHeights = rows.map { (DeskPetsController.height + $0.3.ground - 8) * scale }
+        let sheet = NSImage(size: NSSize(width: width, height: rowHeights.reduce(0, +) + labelH * CGFloat(rows.count)))
         sheet.lockFocus()
-        for (r, row) in rows.enumerated() {
-            let y = sheet.size.height - CGFloat(r + 1) * (rowSize.height + labelH)
-            row.1.setFill()
-            NSRect(x: 0, y: y, width: rowSize.width, height: rowSize.height).fill()
+        var y = sheet.size.height
+        for (row, h) in zip(rows, rowHeights) {
+            y -= labelH
             NSColor(white: 0.5, alpha: 1).setFill()
-            NSRect(x: 0, y: y + rowSize.height, width: rowSize.width, height: labelH).fill()
+            NSRect(x: 0, y: y, width: width, height: labelH).fill()
             NSAttributedString(string: row.0, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                                                           .foregroundColor: NSColor.white])
-                .draw(at: NSPoint(x: 8, y: y + rowSize.height + 3))
-            let view = DeskPetsView(frame: NSRect(origin: .zero, size: rowSize))
+                                                           .foregroundColor: NSColor.white]).draw(at: NSPoint(x: 8, y: y + 3))
+            y -= h
+            row.1.setFill()
+            NSRect(x: 0, y: y, width: width, height: h).fill()
+            let size = NSSize(width: width, height: h)
+            let view = DeskPetsView(frame: NSRect(origin: .zero, size: size))
             view.appearance = NSAppearance(named: row.2)
-            view.scene = Scene(pets: pets, fades: [:], hovered: nil, info: info, homes: ["asleep": home],
-                               reduceMotion: false, scale: scale)
+            view.scene = row.3
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)
-            let image = NSImage(size: rowSize)
+            let image = NSImage(size: size)
             image.addRepresentation(rep)
-            image.draw(in: NSRect(x: 0, y: y, width: rowSize.width, height: rowSize.height))
+            image.draw(in: NSRect(x: 0, y: y, width: width, height: h))
         }
         sheet.unlockFocus()
         guard let tiff = sheet.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),

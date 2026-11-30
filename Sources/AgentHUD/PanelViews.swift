@@ -1703,29 +1703,58 @@ struct PanelMenu: View {
     }
 }
 
-/// Menu → Desk Pets ▸ on/off, size and screen.
+/// Menu → Desk Pets ▸ on/off, look, roaming, pointer, extras, size and screen.
 struct DeskPetsMenu: View {
     let settings: AppSettings
 
+    private func bind<T>(_ get: @escaping () -> T, _ set: @escaping (T) -> Void) -> Binding<T> { Binding(get: get, set: set) }
+
     var body: some View {
         Menu {
-            Toggle("Show Desk Pets", isOn: Binding(get: { settings.deskPets }, set: { settings.deskPets = $0 }))
-            Divider()
-            Picker("Size", selection: Binding(get: { settings.deskPetsSize }, set: { settings.deskPetsSize = $0 })) {
-                ForEach(Array(DeskPetsController.sizes.enumerated()), id: \.offset) { i, size in
-                    Text(size.name).tag(i)
+            Toggle("Show Desk Pets", isOn: bind({ settings.deskPets }, { settings.deskPets = $0 }))
+            Section("Look") {
+                Picker("Look", selection: bind({ DeskPetLook(setting: settings.deskPetsLook) }, { settings.deskPetsLook = $0.rawValue })) {
+                    ForEach(DeskPetLook.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
+                .pickerStyle(.inline).labelsHidden()
             }
-            .pickerStyle(.inline)
-            Divider()
-            let choices = DeskPetsController.screenChoices().map(\.key)
-            Picker("Screen", selection: Binding(
-                get: { choices.contains(settings.deskPetsScreen) ? settings.deskPetsScreen : "" },
-                set: { settings.deskPetsScreen = $0 })) {
-                Text("Main Screen").tag("")
-                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            Section("Roam") {
+                Picker("Roam", selection: bind({ settings.deskPetsRoam == "wide" ? "wide" : "right" }, { settings.deskPetsRoam = $0 })) {
+                    Text("Right Side").tag("right")
+                    Text("Whole Width").tag("wide")
+                }
+                .pickerStyle(.inline).labelsHidden()
             }
-            .pickerStyle(.inline)
+            Section("When the Pointer Comes Near") {
+                Picker("Pointer", selection: bind({ DeskPetWorld.PointerMode(rawValue: settings.deskPetsPointer) ?? .fade },
+                                                  { settings.deskPetsPointer = $0.rawValue })) {
+                    Text("Fade Out").tag(DeskPetWorld.PointerMode.fade)
+                    Text("Step Aside").tag(DeskPetWorld.PointerMode.aside)
+                    Text("Duck Down").tag(DeskPetWorld.PointerMode.duck)
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
+            Section {
+                Toggle("Project Colors", isOn: bind({ settings.deskPetsProjectColors }, { settings.deskPetsProjectColors = $0 }))
+                Toggle("Name Tags", isOn: bind({ settings.deskPetsNameTags }, { settings.deskPetsNameTags = $0 }))
+                Toggle("Subagents Follow Along", isOn: bind({ settings.deskPetsSubagents }, { settings.deskPetsSubagents = $0 }))
+                Toggle("Idle Pets Nap Together", isOn: bind({ settings.deskPetsNapPile }, { settings.deskPetsNapPile = $0 }))
+            }
+            Section("Size") {
+                Picker("Size", selection: bind({ settings.deskPetsSize }, { settings.deskPetsSize = $0 })) {
+                    ForEach(Array(DeskPetsController.sizes.enumerated()), id: \.offset) { i, size in Text(size.name).tag(i) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
+            Section("Screen") {
+                let choices = DeskPetsController.screenChoices().map(\.key)
+                Picker("Screen", selection: bind({ choices.contains(settings.deskPetsScreen) ? settings.deskPetsScreen : "" },
+                                                 { settings.deskPetsScreen = $0 })) {
+                    Text("Main Screen").tag("")
+                    ForEach(choices, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
         } label: {
             Label(settings.deskPets ? "Desk Pets · On" : "Desk Pets", systemImage: "pawprint")
         }

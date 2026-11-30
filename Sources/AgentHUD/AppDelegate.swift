@@ -402,6 +402,39 @@ extension AppDelegate: NSMenuDelegate {
         show.toolTip = "A little creature per session along the bottom of the screen. They fade when you point near "
             + "them; hold ⌥ and click a pet or its house."
         sub.addItem(show)
+        func choice(_ title: String, _ action: Selector, _ value: String, _ on: Bool) {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            i.representedObject = value
+            i.state = on ? .on : .off
+            sub.addItem(i)
+        }
+        func toggle(_ title: String, _ action: Selector, _ on: Bool) {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            i.state = on ? .on : .off
+            sub.addItem(i)
+        }
+        sub.addItem(.separator())
+        sub.addItem(.sectionHeader(title: "Look"))
+        for look in DeskPetLook.allCases {
+            choice(look.name, #selector(setDeskPetsLook(_:)), look.rawValue, DeskPetLook(setting: settings.deskPetsLook) == look)
+        }
+        sub.addItem(.separator())
+        sub.addItem(.sectionHeader(title: "Roam"))
+        choice("Right Side", #selector(setDeskPetsRoam(_:)), "right", settings.deskPetsRoam != "wide")
+        choice("Whole Width", #selector(setDeskPetsRoam(_:)), "wide", settings.deskPetsRoam == "wide")
+        sub.addItem(.separator())
+        sub.addItem(.sectionHeader(title: "When the Pointer Comes Near"))
+        let pointer = DeskPetWorld.PointerMode(rawValue: settings.deskPetsPointer) ?? .fade
+        choice("Fade Out", #selector(setDeskPetsPointer(_:)), "fade", pointer == .fade)
+        choice("Step Aside", #selector(setDeskPetsPointer(_:)), "aside", pointer == .aside)
+        choice("Duck Down", #selector(setDeskPetsPointer(_:)), "duck", pointer == .duck)
+        sub.addItem(.separator())
+        toggle("Project Colors", #selector(toggleDeskPetsProjectColors), settings.deskPetsProjectColors)
+        toggle("Name Tags", #selector(toggleDeskPetsNameTags), settings.deskPetsNameTags)
+        toggle("Subagents Follow Along", #selector(toggleDeskPetsSubagents), settings.deskPetsSubagents)
+        toggle("Idle Pets Nap Together", #selector(toggleDeskPetsNapPile), settings.deskPetsNapPile)
         sub.addItem(.separator())
         sub.addItem(.sectionHeader(title: "Size"))
         for (i, size) in DeskPetsController.sizes.enumerated() {
@@ -498,6 +531,13 @@ extension AppDelegate: NSMenuDelegate {
     @objc func toggleShowIdle() { settings.showIdle.toggle() }
     @objc func toggleDeskPets() { settings.deskPets.toggle() }
     @objc func setDeskPetsSize(_ sender: NSMenuItem) { settings.deskPetsSize = sender.tag }
+    @objc func setDeskPetsLook(_ sender: NSMenuItem) { settings.deskPetsLook = sender.representedObject as? String ?? "blob" }
+    @objc func setDeskPetsRoam(_ sender: NSMenuItem) { settings.deskPetsRoam = sender.representedObject as? String ?? "right" }
+    @objc func setDeskPetsPointer(_ sender: NSMenuItem) { settings.deskPetsPointer = sender.representedObject as? String ?? "fade" }
+    @objc func toggleDeskPetsProjectColors() { settings.deskPetsProjectColors.toggle() }
+    @objc func toggleDeskPetsNameTags() { settings.deskPetsNameTags.toggle() }
+    @objc func toggleDeskPetsSubagents() { settings.deskPetsSubagents.toggle() }
+    @objc func toggleDeskPetsNapPile() { settings.deskPetsNapPile.toggle() }
     @objc func setDeskPetsScreen(_ sender: NSMenuItem) { settings.deskPetsScreen = sender.representedObject as? String ?? "" }
     @objc func checkForUpdates() {
         model.updater.check()
